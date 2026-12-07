@@ -1,0 +1,26 @@
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#1b2a41;color:#fff;min-height:100vh;display:flex;flex-direction:column;align-items:center}
+h1{font-size:1.4rem;margin:14px 8px 6px;text-align:center;background:#fff;color:#14308a;padding:6px 14px;border-radius:8px;border:3px solid #14308a}
+#app{width:100%;max-width:640px;padding:8px 12px 30px}
+.photos{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:10px 0}
+.photos div{aspect-ratio:2/3;background:#334 center/cover no-repeat;border-radius:8px;position:relative}
+.photos span{position:absolute;bottom:0;left:0;right:0;font-size:.62rem;background:#000b;padding:2px;text-align:center}
+.score{display:flex;justify-content:space-between;gap:10px;margin:8px 0}
+.p{flex:1;background:#2a3d5c;border-radius:12px;padding:10px;text-align:center;border:3px solid transparent}
+.p b{display:block;font-size:1.8rem}.p.on{border-color:#ffd84d}.p.lock{opacity:.45}
+.buzz{display:flex;gap:10px;margin:8px 0}
+button{font:inherit;cursor:pointer;border:0;border-radius:12px;color:#fff}
+.buzz button{flex:1;padding:22px 6px;font-size:1.2rem;font-weight:700;background:#d6336c}
+.buzz button:nth-child(2){background:#2f9e44}.buzz button:disabled{opacity:.35}
+.ans{margin:8px 0;position:relative}
+.ans input{width:100%;padding:14px;border-radius:12px;border:2px solid #3b5bdb;font:inherit;background:#fff;color:#111}
+.ans input:disabled{opacity:.6}
+.sugg{list-style:none;margin:4px 0 0;padding:0;background:#fff;color:#111;border-radius:10px;overflow:hidden;position:absolute;left:0;right:0;z-index:5;box-shadow:0 6px 18px #0008}
+.sugg li{padding:11px 14px;cursor:pointer;font-weight:600}
+.sugg li small{opacity:.55;font-weight:400;margin-left:6px}
+.sugg li:hover,.sugg li.hi{background:#dbe4ff}
+.ans .go{width:100%;margin-top:8px;padding:12px;background:#3b5bdb;font-weight:700}
+.msg{min-height:1.6em;text-align:center;font-size:1.05rem;margin:6px 0}
+.big{width:100%;padding:14px;background:#f08c00;font-weight:700;margin-top:8px}
+input{width:100%;padding:10px;border-radius:8px;border:0;margin:4px 0 10px;font:inherit}
+.small{font-size:.7rem;opacity:.7;text-align:center;margin-top:18px}
+canvas{position:fixed;inset:0;pointer-events:none}
