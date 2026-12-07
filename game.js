@@ -1,4 +1,5 @@
 const IMG='https://image.tmdb.org/t/p/w185';
+let RT=null,RTOK=false;
 let Q=[],TITLES=[],S=null,QM={},ME=null,POLL=null,LASTV=-1,CD=null;
 const $=s=>document.querySelector(s),app=$('#app');
 const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
@@ -49,8 +50,25 @@ function home(prefill){
   if(prefill)$('#nm').focus();
 }
 const save=()=>localStorage.setItem('ttb',JSON.stringify(ME));
-function stop(){clearTimeout(POLL);POLL=null;clearInterval(CD);CD=null}
-function start(){stop();LASTV=-1;S=null;poll(true)}
+function stop(){closeRt();clearTimeout(POLL);POLL=null;clearInterval(CD);CD=null}
+function closeRt(){RTOK=false;if(RT){try{RT.close()}catch(e){}RT=null}}
+// Realtime push (Ably): the server publishes every room change; polling stays as a slow fallback.
+function rt(){
+  if(typeof Ably==='undefined'||!ME)return;
+  const code=ME.code;
+  try{
+    RT=new Ably.Realtime({authCallback:(p,cb)=>{api({action:'token',code:ME.code,pid:ME.pid}).then(j=>j.token?cb(null,j.token):cb(new Error(j.error||'token')))}});
+    RT.connection.on('connected',()=>{RTOK=true});
+    RT.connection.on(['disconnected','suspended','failed','closed'],()=>{RTOK=false});
+    RT.channels.get('ttb-'+code).subscribe('s',m=>{
+      if(!ME||ME.code!==code)return;
+      let st=m.data;try{if(typeof st==='string')st=JSON.parse(st)}catch(e){return}
+      if(!S||st.v<=LASTV)return;
+      st.me=S.me;LASTV=st.v;S=st;render();
+    });
+  }catch(e){RTOK=false}
+}
+function start(){stop();LASTV=-1;S=null;poll(true);rt()}
 async function poll(first){
   if(!ME)return;
   const j=await api({action:'state',code:ME.code,pid:ME.pid,v:LASTV});
@@ -58,7 +76,7 @@ async function poll(first){
   if(j.error&&(j.status===404||j.status===403)){app.innerHTML='';home();$('#err').textContent=j.error;return}
   if(j.state&&(j.state.v!==LASTV)){LASTV=j.state.v;S=j.state;render()}
   else if(j.state){S.left=j.state.left;tick()}
-  POLL=setTimeout(poll,S&&S.phase==='play'?900:1500);
+  POLL=setTimeout(poll,RTOK?4000:(S&&S.phase==='play'?900:1500));
 }
 async function act(action,extra){
   const j=await api({action,code:ME.code,pid:ME.pid,i:S&&S.i,...extra});
