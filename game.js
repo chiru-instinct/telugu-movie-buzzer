@@ -1,5 +1,5 @@
 const IMG='https://image.tmdb.org/t/p/w185';
-let Q=[],TITLES=[],S={};
+let Q=[],TITLES=[],S=null,QM={},ME=null,POLL=null,LASTV=-1,CD=null;
 const $=s=>document.querySelector(s),app=$('#app');
 const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
 const norm=s=>(s||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
@@ -8,7 +8,10 @@ async function init(){
   Q=window.QUESTIONS;
   TITLES=window.TITLES||[];
   for(const{t,y}of TITLES){const n=norm(t);if(!NT.has(n))NT.set(n,{t,y})}
-  home();
+  for(const q of Q)QM[q.id]=q;
+  const h=(location.hash||'').replace(/[^A-Za-z]/g,'').toUpperCase();
+  const sv=JSON.parse(localStorage.getItem('ttb')||'null');
+  if(sv&&(!h||h===sv.code)){ME=sv;start()}else home(h);
 }
 function suggest(q){
   const n=norm(q);if(!n)return[];
@@ -21,30 +24,97 @@ function suggest(q){
   }
   return[...pre,...sub].slice(0,8);
 }
-function home(){
-  app.innerHTML=`<p class="msg">Two players. 4 actors appear. First to buzz types the one movie they all acted in.</p>
-  <label>Player 1 (key A)</label><input id="n1" value="Player 1">
-  <label>Player 2 (key L)</label><input id="n2" value="Player 2">
-  <label>First to (points)</label><input id="goal" type="number" value="5" min="1" max="20">
-  <button class="big" id="go">Start</button>
+
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function api(body){
+  try{
+    const r=await fetch('/api/room',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const j=await r.json().catch(()=>({error:'Bad response'}));
+    if(!r.ok)return{error:j.error||'Error',status:r.status};return j;
+  }catch(e){return{error:'No connection'}}
+}
+function home(prefill){
+  stop();S=null;ME=null;localStorage.removeItem('ttb');
+  app.innerHTML=`<p class="msg">Online for 2 players. Each of you plays on your own phone. 4 actors appear, first to buzz types the movie they all acted in.</p>
+  <label>Your name</label><input id="nm" maxlength="20" placeholder="Your name" value="${esc(localStorage.getItem('ttbname')||'')}">
+  <div class="card"><label>First to (points)</label><input id="goal" type="number" value="5" min="1" max="20">
+  <button class="big" id="cr">Create room</button></div>
+  <div class="card"><label>Room code</label><input id="cd" maxlength="4" placeholder="ABCD" value="${esc(prefill||'')}" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:6px;text-align:center">
+  <button class="big alt" id="jn">Join room</button></div>
+  <p class="msg err" id="err"></p>
   <p class="small">${Q.length} Telugu movies, ${TITLES.length} titles in suggestions. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
-  $('#go').onclick=()=>{S={n:[$('#n1').value||'P1',$('#n2').value||'P2'],sc:[0,0],goal:+$('#goal').value||5,deck:shuffle(Q),i:-1};next()};
+  const nm=()=>{const v=$('#nm').value.trim();localStorage.setItem('ttbname',v);return v};
+  $('#cr').onclick=async()=>{const j=await api({action:'create',name:nm()||'Player 1',goal:$('#goal').value});if(j.error)return $('#err').textContent=j.error;ME={code:j.state.code,pid:j.pid};save();location.hash=ME.code;start()};
+  $('#jn').onclick=async()=>{const j=await api({action:'join',code:$('#cd').value,name:nm()||'Player 2'});if(j.error)return $('#err').textContent=j.error;ME={code:j.state.code,pid:j.pid};save();location.hash=ME.code;start()};
+  if(prefill)$('#nm').focus();
 }
-function next(){
-  S.i++;S.buzzer=null;S.tried=[false,false];S.done=false;
-  S.q=S.deck[S.i];
-  render('Buzz first! (P1: A, P2: L)');
+const save=()=>localStorage.setItem('ttb',JSON.stringify(ME));
+function stop(){clearTimeout(POLL);POLL=null;clearInterval(CD);CD=null}
+function start(){stop();LASTV=-1;S=null;poll(true)}
+async function poll(first){
+  if(!ME)return;
+  const j=await api({action:'state',code:ME.code,pid:ME.pid,v:LASTV});
+  if(!ME)return;
+  if(j.error&&(j.status===404||j.status===403)){app.innerHTML='';home();$('#err').textContent=j.error;return}
+  if(j.state&&(j.state.v!==LASTV)){LASTV=j.state.v;S=j.state;render()}
+  else if(j.state){S.left=j.state.left;tick()}
+  POLL=setTimeout(poll,S&&S.phase==='play'?900:1500);
 }
-function render(msg,reveal){
-  const q=S.q;
-  app.innerHTML=`<div class="score">${[0,1].map(i=>`<div class="p ${S.buzzer===i?'on':''} ${S.tried[i]?'lock':''}">${S.n[i]}<b>${S.sc[i]}/${S.goal}</b></div>`).join('')}</div>
-  <div class="photos">${q.actors.map(a=>`<div style="background-image:url(${IMG}${a.photo})">${reveal?`<span>${a.name}</span>`:''}</div>`).join('')}</div>
-  <div class="msg">${msg}</div>
-  ${S.buzzer===null&&!S.done?`<div class="buzz"><button id="b0" ${S.tried[0]?'disabled':''}>${S.n[0]}</button><button id="b1" ${S.tried[1]?'disabled':''}>${S.n[1]}</button></div>`:''}
-  ${S.buzzer!==null&&!S.done?`<div class="ans"><input id="ain" placeholder="Type the movie name…" autocomplete="off" autocapitalize="words" enterkeyhint="go"><ul class="sugg" id="sug" hidden></ul><button class="go" id="sub">Answer</button></div>`:''}
-  ${S.done?`<div class="ans"><input disabled value="${q.title.replace(/"/g,'&quot;')} (${q.year})"></div><button class="big" id="nx">${S.over?'Play again':'Next'}</button>`:''}`;
-  if($('#b0')){$('#b0').onclick=()=>buzz(0);$('#b1').onclick=()=>buzz(1)}
-  if($('#nx'))$('#nx').onclick=S.over?home:next;
+async function act(action,extra){
+  const j=await api({action,code:ME.code,pid:ME.pid,i:S&&S.i,...extra});
+  if(j.state){LASTV=j.state.v;S=j.state;render()}
+  else if(j.error){const e=$('#err');if(e)e.textContent=j.error}
+}
+const link=()=>location.origin+location.pathname+'#'+ME.code;
+function evText(){
+  const e=S.ev;if(!e)return S.phase==='play'?'Buzz first!':'';
+  const w=S.players[e.who],you=e.who===S.me;
+  const who=you?'You':w;
+  switch(e.t){
+    case'buzz':return you?'You buzzed! Type the movie name.':`${w} buzzed first and is answering…`;
+    case'wrong':return `❌ ${who}: "${esc(e.text)}" is wrong. ${you?S.players[1-S.me]+' can':'You can'} buzz now!`;
+    case'timeout':return `⏱️ ${who} ran out of time. ${you?S.players[1-S.me]+' can':'You can'} buzz now!`;
+    case'right':return `✅ ${you?'You are':w+' is'} right: ${esc(S.reveal.title)} (${S.reveal.year})`;
+    case'win':return `🏆 ${you?'YOU WIN':w+' WINS'}! It was ${esc(S.reveal.title)} (${S.reveal.year})`;
+    case'none':return `Nobody got it. It was ${esc(S.reveal.title)} (${S.reveal.year})`;
+  }
+  return '';
+}
+function scoreHtml(){
+  return `<div class="score">${[0,1].map(i=>`<div class="p ${S.buzzer===i?'on':''} ${S.tried[i]&&!S.done?'lock':''}">${esc(S.players[i]||'Waiting…')}${i===S.me?' (you)':''}<b>${S.sc[i]}/${S.goal}</b></div>`).join('')}</div>`;
+}
+function render(){
+  if(!S)return;
+  if(S.phase==='lobby'){
+    const two=S.players.length>=2;
+    app.innerHTML=`<p class="msg">Room code</p><div class="code">${S.code}</div>
+    <p class="msg">${two?`${esc(S.players[1])} joined!`:'Share this link or code with your friend. Waiting for them to join…'}</p>
+    <button class="big" id="sh">Share invite link</button>
+    <p class="small" id="lk">${esc(link())}</p>
+    <div class="score">${[0,1].map(i=>`<div class="p">${esc(S.players[i]||'Waiting…')}${i===S.me?' (you)':''}</div>`).join('')}</div>
+    ${S.me===0?`<button class="big go2" id="st" ${two?'':'disabled'}>Start game (first to ${S.goal})</button>`:`<p class="msg">${two?'Waiting for the host to start…':''}</p>`}
+    <p class="msg err" id="err"></p><button class="link" id="lv">Leave room</button>`;
+    $('#sh').onclick=async()=>{const t=`Join my Telugu movie quiz! Room ${S.code}: ${link()}`;if(navigator.share){try{await navigator.share({text:t});return}catch(e){}}try{await navigator.clipboard.writeText(t);$('#sh').textContent='Link copied!'}catch(e){}};
+    if($('#st'))$('#st').onclick=()=>act('start');
+    $('#lv').onclick=()=>{location.hash='';home()};
+    return;
+  }
+  const q=QM[S.qid];
+  const msg=evText();
+  const mine=S.buzzer===S.me&&!S.done;
+  app.innerHTML=`${scoreHtml()}
+  <div class="photos">${q.actors.map(a=>`<div style="background-image:url(${IMG}${a.photo})">${S.done?`<span>${esc(a.name)}</span>`:''}</div>`).join('')}</div>
+  <div class="msg" id="msg">${msg}</div><div class="msg small" id="cdn"></div>
+  ${S.buzzer===null&&!S.done?`<div class="buzz"><button id="bz" ${S.tried[S.me]?'disabled':''}>${S.tried[S.me]?'Locked this round':'BUZZ!'}</button></div>`:''}
+  ${mine?`<div class="ans"><input id="ain" placeholder="Type the movie name…" autocomplete="off" autocapitalize="words" enterkeyhint="go"><ul class="sugg" id="sug" hidden></ul><button class="go" id="sub">Answer</button></div>`:''}
+  ${S.done&&!S.over?`<button class="big" id="nx">Next</button>`:''}
+  ${S.over?`<button class="big" id="rm">Play again</button>`:''}
+  <p class="msg err" id="err"></p><p class="small">Room ${S.code}</p>`;
+  if($('#bz'))$('#bz').onclick=()=>act('buzz');
+  if($('#nx'))$('#nx').onclick=()=>act('next');
+  if($('#rm'))$('#rm').onclick=()=>act('rematch');
+  if(S.over)confetti();
+  tick();
   const inp=$('#ain');
   if(inp){
     inp.focus();
@@ -53,44 +123,32 @@ function render(msg,reveal){
       items=suggest(inp.value);hi=-1;
       if(!items.length){sug.hidden=true;return}
       sug.hidden=false;
-      sug.innerHTML=items.map((x,i)=>`<li data-i="${i}">${x.t}${x.y?`<small>${x.y}</small>`:''}</li>`).join('');
-      sug.querySelectorAll('li').forEach(li=>{
-        li.onpointerdown=e=>{e.preventDefault();submit(items[+li.dataset.i].t)};
-      });
+      sug.innerHTML=items.map((x,i)=>`<li data-i="${i}">${esc(x.t)}${x.y?`<small>${x.y}</small>`:''}</li>`).join('');
+      sug.querySelectorAll('li').forEach(li=>{li.onpointerdown=e=>{e.preventDefault();submit(items[+li.dataset.i].t)}});
     };
-    const sub=$('#sub');
-    const submit=text=>{const v=(text!==undefined?text:inp.value).trim();if(v)answer(v)};
+    const submit=text=>{const v=(text!==undefined?text:inp.value).trim();if(v)act('answer',{text:v})};
     inp.addEventListener('input',paint);
     inp.addEventListener('keydown',e=>{
-      if(e.key==='ArrowDown'||e.key==='ArrowUp'){
-        e.preventDefault();if(!items.length)return;
-        hi=(hi+(e.key==='ArrowDown'?1:-1)+items.length)%items.length;
-        sug.querySelectorAll('li').forEach((li,i)=>li.classList.toggle('hi',i===hi));
-      }else if(e.key==='Enter'){
-        e.preventDefault();submit(hi>=0?items[hi].t:undefined);
-      }else if(e.key==='Escape'){sug.hidden=true}
+      if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(!items.length)return;hi=(hi+(e.key==='ArrowDown'?1:-1)+items.length)%items.length;sug.querySelectorAll('li').forEach((li,i)=>li.classList.toggle('hi',i===hi))}
+      else if(e.key==='Enter'){e.preventDefault();submit(hi>=0?items[hi].t:undefined)}
+      else if(e.key==='Escape'){sug.hidden=true}
     });
-    sub.onclick=()=>submit();
-    inp.addEventListener('blur',()=>setTimeout(()=>sug.hidden=true,150));
+    $('#sub').onclick=()=>submit();
+    inp.addEventListener('blur',()=>setTimeout(()=>{if(sug)sug.hidden=true},150));
   }
 }
-function buzz(i){if(S.buzzer!==null||S.done||S.tried[i])return;S.buzzer=i;render(`${S.n[i]} buzzed! Type the movie name.`)}
-function answer(o){
-  const i=S.buzzer;if(i===null||S.done)return;
-  const right=norm(o)===norm(S.q.title);
-  if(right){S.sc[i]++;S.done=true;
-    if(S.sc[i]>=S.goal){S.over=true;render(`🏆 ${S.n[i]} WINS! It was ${S.q.title} (${S.q.year})`,true);confetti();return}
-    render(`✅ ${S.n[i]} is right: ${S.q.title} (${S.q.year})`,true);
-  }else{
-    S.tried[i]=true;S.buzzer=null;
-    if(S.tried[0]&&S.tried[1]){S.done=true;render(`Nobody got it. It was ${S.q.title} (${S.q.year})`,true)}
-    else render(`❌ "${o}" is wrong. ${S.n[1-i]}, buzz!`);
-  }
+let LEFT0=0,LEFTAT=0;
+function tick(){
+  clearInterval(CD);const el=$('#cdn');if(!el||!S||S.done||S.buzzer===null){if(el)el.textContent='';return}
+  LEFT0=S.left;LEFTAT=Date.now();
+  const f=()=>{const e=$('#cdn');if(!e){clearInterval(CD);return}e.textContent=`${Math.max(0,Math.ceil((LEFT0-(Date.now()-LEFTAT))/1000))}s to answer`};
+  f();CD=setInterval(f,500);
 }
 addEventListener('keydown',e=>{
   if(e.target&&/^(INPUT|TEXTAREA)$/.test(e.target.tagName))return;
-  if(!S.q||S.over&&S.done)return;const k=e.key.toLowerCase();if(k==='a')buzz(0);if(k==='l')buzz(1);
-  if(S.done&&(e.key==='Enter'||e.key===' ')&&$('#nx'))$('#nx').click()});
+  if(S&&S.phase==='play'&&(e.key===' '||e.key.toLowerCase()==='b')&&$('#bz'))$('#bz').click();
+  if(S&&S.done&&e.key==='Enter'&&$('#nx'))$('#nx').click();
+});
 function confetti(){const c=$('#c'),x=c.getContext('2d');c.width=innerWidth;c.height=innerHeight;
   const P=Array.from({length:160},()=>({x:Math.random()*c.width,y:-Math.random()*c.height,v:2+Math.random()*4,r:3+Math.random()*5,h:Math.random()*360}));
   let f=0;(function t(){x.clearRect(0,0,c.width,c.height);P.forEach(p=>{p.y+=p.v;x.fillStyle=`hsl(${p.h},90%,60%)`;x.fillRect(p.x,p.y,p.r,p.r*1.6)});if(f++<260)requestAnimationFrame(t);else x.clearRect(0,0,c.width,c.height)})()}
