@@ -103,6 +103,7 @@ module.exports=async(req,res)=>{
     }
     const code=String(b.code||'').toUpperCase().replace(/[^A-Z]/g,'').slice(0,4);
     if(code.length!==4)return res.status(400).json({error:'Enter the 4-letter room code'});
+    if(a==='pubtest'){const x=await fetch('https://rest.ably.io/channels/ttb-'+code+'/messages',{method:'POST',headers:{Authorization:'Basic '+Buffer.from(ABLY).toString('base64'),'Content-Type':'application/json'},body:JSON.stringify({name:'s',data:'{}'})});return res.json({st:x.status,t:(await x.text()).slice(0,300)})}
     if(a==='token'){
       if(!ABLY)return res.status(503).json({error:'Realtime not configured'});
       const raw=await r(['GET',key(code)]);
