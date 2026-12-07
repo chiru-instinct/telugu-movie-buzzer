@@ -1,0 +1,118 @@
+// Online 2-player room API. State lives in Upstash Redis (REST). All game decisions are made here.
+const URL_=process.env.KV_REST_API_URL||process.env.UPSTASH_REDIS_REST_URL;
+const TOK=process.env.KV_REST_API_TOKEN||process.env.UPSTASH_REDIS_REST_TOKEN;
+const Q=require('./_q.json');
+const TTL=6*3600, ANSWER_MS=20000;
+async function r(cmd){
+  const res=await fetch(URL_,{method:'POST',headers:{Authorization:'Bearer '+TOK,'Content-Type':'application/json'},body:JSON.stringify(cmd)});
+  const j=await res.json();if(j.error)throw new Error(j.error);return j.result;
+}
+const norm=s=>(s||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+const rid=n=>{const c='abcdefghijklmnopqrstuvwxyz0123456789';let s='';for(let i=0;i<n;i++)s+=c[Math.random()*c.length|0];return s};
+const code4=()=>{const c='ABCDEFGHJKLMNPQRSTUVWXYZ';let s='';for(let i=0;i<4;i++)s+=c[Math.random()*c.length|0];return s};
+const key=c=>'ttb:room:'+c;
+const qOf=s=>Q.find(q=>q.id===s.deck[s.i]);
+function view(s,me){
+  const q=s.phase==='lobby'?null:qOf(s);
+  const left=s.buzzer!==null&&!s.done?Math.max(0,s.buzzAt+ANSWER_MS-Date.now()):0;
+  return{v:s.v,code:s.code,phase:s.phase,players:s.players.map(p=>p.name),me,goal:s.goal,sc:s.sc,
+    qid:q?q.id:null,i:s.i,buzzer:s.buzzer,tried:s.tried,done:s.done,over:s.over,ev:s.ev,left,
+    reveal:s.done&&q?{title:q.title,year:q.year}:null};
+}
+function lazy(s){ // answer timeout
+  if(s.phase==='play'&&!s.done&&s.buzzer!==null&&Date.now()>s.buzzAt+ANSWER_MS){wrong(s,s.buzzer,'(no answer)',true);return true}
+  return false;
+}
+function wrong(s,i,text,timeout){
+  s.tried[i]=true;s.buzzer=null;
+  if(s.tried[0]&&s.tried[1]){s.done=true;s.ev={t:'none',who:i,text}}
+  else s.ev={t:timeout?'timeout':'wrong',who:i,text};
+}
+async function withLock(code,fn){
+  const lk='ttb:lock:'+code,tok=rid(8);
+  for(let n=0;n<25;n++){
+    if(await r(['SET',lk,tok,'NX','PX',3000])==='OK'){
+      try{return await fn()}finally{await r(['DEL',lk])}
+    }
+    await new Promise(z=>setTimeout(z,60));
+  }
+  throw new Error('busy');
+}
+module.exports=async(req,res)=>{
+  res.setHeader('Cache-Control','no-store');
+  try{
+    if(!URL_||!TOK)return res.status(500).json({error:'Backend not configured'});
+    const b=req.method==='POST'?(typeof req.body==='string'?JSON.parse(req.body||'{}'):req.body||{}):{};
+    const a=b.action;
+    const name=String(b.name||'').trim().slice(0,20);
+    if(a==='create'){
+      let code;for(let n=0;n<10;n++){code=code4();if(!(await r(['EXISTS',key(code)])))break}
+      const pid=rid(16);
+      const goal=Math.min(20,Math.max(1,parseInt(b.goal)||5));
+      const s={v:1,code,phase:'lobby',players:[{id:pid,name:name||'Player 1'}],goal,sc:[0,0],deck:[],i:0,buzzer:null,buzzAt:0,tried:[false,false],done:false,over:false,ev:null};
+      await r(['SET',key(code),JSON.stringify(s),'EX',TTL]);
+      return res.json({pid,state:view(s,0)});
+    }
+    const code=String(b.code||'').toUpperCase().replace(/[^A-Z]/g,'').slice(0,4);
+    if(code.length!==4)return res.status(400).json({error:'Enter the 4-letter room code'});
+    if(a==='state'){
+      const raw=await r(['GET',key(code)]);
+      if(!raw)return res.status(404).json({error:'Room not found or expired'});
+      let s=JSON.parse(raw);
+      const me=s.players.findIndex(p=>p.id===b.pid);
+      if(me<0)return res.status(403).json({error:'Not in this room'});
+      const needs=s.phase==='play'&&!s.done&&s.buzzer!==null&&Date.now()>s.buzzAt+ANSWER_MS;
+      if(needs){
+        s=await withLock(code,async()=>{const s2=JSON.parse(await r(['GET',key(code)]));if(lazy(s2)){s2.v++;await r(['SET',key(code),JSON.stringify(s2),'EX',TTL])}return s2});
+      }
+      if(String(b.v)===String(s.v)&&!(s.buzzer!==null&&!s.done))return res.json({same:true});
+      return res.json({state:view(s,me)});
+    }
+    const out=await withLock(code,async()=>{
+      const raw=await r(['GET',key(code)]);
+      if(!raw)return{status:404,error:'Room not found or expired'};
+      const s=JSON.parse(raw);
+      let me=s.players.findIndex(p=>p.id===b.pid);
+      let pid=b.pid;
+      if(a==='join'){
+        if(me>=0)return{state:view(s,me),pid};
+        if(s.players.length>=2)return{status:409,error:'Room is full'};
+        pid=rid(16);s.players.push({id:pid,name:name||'Player 2'});me=1;
+        if(s.players[0].name===s.players[1].name)s.players[1].name+=' 2';
+      }else if(me<0)return{status:403,error:'Not in this room'};
+      else if(a==='start'||a==='rematch'){
+        if(s.players.length<2)return{status:409,error:'Waiting for the other player'};
+        if(a==='start'&&me!==0)return{status:403,error:'Only the host can start'};
+        if(a==='start'&&s.phase!=='lobby')return{state:view(s,me)};
+        if(a==='rematch'&&!s.over)return{state:view(s,me)};
+        s.phase='play';s.sc=[0,0];s.deck=shuffle(Q.map(q=>q.id));s.i=0;s.buzzer=null;s.tried=[false,false];s.done=false;s.over=false;s.ev=null;
+      }else if(s.phase!=='play')return{status:409,error:'Game has not started'};
+      else{
+        lazy(s);
+        if(a==='buzz'){
+          if(s.done||s.buzzer!==null||s.tried[me])return{state:view(s,me),pid};
+          if(b.i!==undefined&&b.i!==s.i)return{state:view(s,me),pid};
+          s.buzzer=me;s.buzzAt=Date.now();s.ev={t:'buzz',who:me};
+        }else if(a==='answer'){
+          if(s.buzzer!==me||s.done)return{state:view(s,me),pid};
+          const q=qOf(s),text=String(b.text||'').slice(0,120);
+          if(norm(text)===norm(q.title)){
+            s.sc[me]++;s.done=true;s.buzzer=null;
+            if(s.sc[me]>=s.goal){s.over=true;s.ev={t:'win',who:me,text}}else s.ev={t:'right',who:me,text};
+          }else wrong(s,me,text,false);
+        }else if(a==='next'){
+          if(!s.done||s.over||b.i!==s.i)return{state:view(s,me),pid};
+          s.i=(s.i+1)%s.deck.length;s.buzzer=null;s.tried=[false,false];s.done=false;s.ev=null;
+        }else return{status:400,error:'Unknown action'};
+      }
+      s.v++;
+      await r(['SET',key(code),JSON.stringify(s),'EX',TTL]);
+      return{state:view(s,me),pid};
+    });
+    if(out.error)return res.status(out.status||400).json({error:out.error});
+    return res.json(out);
+  }catch(e){
+    return res.status(e.message==='busy'?503:500).json({error:e.message==='busy'?'Busy, try again':'Server error'});
+  }
+};
