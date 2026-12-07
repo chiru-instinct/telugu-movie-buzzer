@@ -77,7 +77,7 @@ const qOf=s=>Q.find(q=>q.id===s.deck[s.i]);
 function view(s,me){
   const q=s.phase==='lobby'?null:qOf(s);
   const left=s.buzzer!==null&&!s.done?Math.max(0,s.buzzAt+ANSWER_MS-Date.now()):0;
-  return{v:s.v,code:s.code,phase:s.phase,players:s.players.map(p=>p.name),me,goal:s.goal,sc:s.sc,
+  return{v:s.v,code:s.code,phase:s.phase,players:s.players.map(p=>p.name),me,goal:s.goal,yf:s.yf,yt:s.yt,n:s.n,sc:s.sc,
     qid:q?q.id:null,i:s.i,buzzer:s.buzzer,tried:s.tried,done:s.done,over:s.over,ev:s.ev,left,
     reveal:s.done&&q?{title:q.title,year:q.year}:null};
 }
@@ -112,7 +112,10 @@ module.exports=async(req,res)=>{
       let code;for(let n=0;n<10;n++){code=code4();if(!(await r(['EXISTS',key(code)])))break}
       const pid=rid(16);
       const goal=Math.min(20,Math.max(1,parseInt(b.goal)||5));
-      const s={v:1,code,phase:'lobby',players:[{id:pid,name:name||'Player 1'}],goal,sc:[0,0],deck:[],i:0,buzzer:null,buzzAt:0,tried:[false,false],done:false,over:false,ev:null};
+      let yf=parseInt(b.yf),yt=parseInt(b.yt);if(!(yf>=1900&&yf<=2100))yf=1900;if(!(yt>=1900&&yt<=2100))yt=2100;if(yf>yt){const t=yf;yf=yt;yt=t}
+      if(!Q.some(q=>+q.year>=yf&&+q.year<=yt))return res.status(400).json({error:'No movies in that year range'});
+      const n=Q.filter(q=>+q.year>=yf&&+q.year<=yt).length;
+      const s={v:1,code,phase:'lobby',players:[{id:pid,name:name||'Player 1'}],goal,yf,yt,n,sc:[0,0],deck:[],i:0,buzzer:null,buzzAt:0,tried:[false,false],done:false,over:false,ev:null};
       await r(['SET',key(code),JSON.stringify(s),'EX',TTL]);
       return res.json({pid,state:view(s,0)});
     }
@@ -161,7 +164,7 @@ module.exports=async(req,res)=>{
         if(a==='start'&&me!==0)return{status:403,error:'Only the host can start'};
         if(a==='start'&&s.phase!=='lobby')return{state:view(s,me)};
         if(a==='rematch'&&!s.over)return{state:view(s,me)};
-        s.openAt=0;s.phase='play';s.sc=[0,0];s.deck=shuffle(Q.map(q=>q.id));s.i=0;s.buzzer=null;s.tried=[false,false];s.done=false;s.over=false;s.ev=null;
+        s.openAt=0;s.phase='play';s.sc=[0,0];s.deck=shuffle(Q.filter(q=>+q.year>=(s.yf||1900)&&+q.year<=(s.yt||2100)).map(q=>q.id));if(!s.deck.length)s.deck=shuffle(Q.map(q=>q.id));s.i=0;s.buzzer=null;s.tried=[false,false];s.done=false;s.over=false;s.ev=null;
       }else if(s.phase!=='play')return{status:409,error:'Game has not started'};
       else{
         lazy(s);
