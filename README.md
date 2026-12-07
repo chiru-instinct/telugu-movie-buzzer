@@ -1,6 +1,6 @@
 # Telugu Movie Buzzer
 
-Two-player "guess the movie" buzzer quiz with Telugu films, powered by TMDB data.
+Online two-player (each on their own phone) "guess the movie" buzzer quiz with Telugu films, powered by TMDB data. Rooms and first-buzz decisions live in api/room.js (Vercel function + Upstash Redis, env vars KV_REST_API_URL / KV_REST_API_TOKEN).
 
 - 4 actor photos appear; first player to buzz (buttons or keys A / L) types the movie name.
 - Typed answers get autosuggest from a static list of 1000+ Telugu movie titles (titles.js).
