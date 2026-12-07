@@ -4,39 +4,16 @@ const TOK=process.env.KV_REST_API_TOKEN||process.env.UPSTASH_REDIS_REST_TOKEN;
 const Q=require('./_q.json');
 const TTL=6*3600, ANSWER_MS=20000;
 const TMDB=process.env.TMDB_API_KEY||'';
-const ABLY=process.env.ABLY_API_KEY||'';
+const FBU=(process.env.FIREBASE_DB_URL||'').replace(/\/+$/,'');
+const FBS=process.env.FIREBASE_DB_SECRET||'';
 const crypto=require('crypto');
-// Push the new room state to both phones (Ably). Best effort: phones still poll slowly as a fallback.
-let SRV=null;
-// Server-side token (publish only, identified client "srv"): Ably needs an identified client on this account type.
-async function srvTok(){
-  if(SRV&&SRV.exp>Date.now()+120000)return SRV.tok;
-  const keyName=ABLY.split(':')[0],secret=ABLY.slice(keyName.length+1);
-  const capability=JSON.stringify({'ttb-*':['publish']});
-  const ttl=3600000,timestamp=Date.now(),nonce=rid(16),clientId='srv';
-  const mac=crypto.createHmac('sha256',secret).update([keyName,ttl,capability,clientId,timestamp,nonce].join('\n')+'\n').digest('base64');
-  const x=await fetch('https://rest.ably.io/keys/'+keyName+'/requestToken',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({keyName,ttl,capability,clientId,timestamp,nonce,mac})});
-  const d=await x.json();if(!d.token)throw new Error('ably token');
-  SRV={tok:d.token,exp:d.expires||Date.now()+ttl};return SRV.tok;
-}
+// Push the new room state to both phones through Firebase Realtime Database (they stream it). Best effort: phones still poll slowly as a safety net.
 async function pub(code,s){
-  if(!ABLY)return;
+  if(!FBU||!FBS)return;
   const c=new AbortController(),t=setTimeout(()=>c.abort(),3000);
   try{
-    const tok=await srvTok();
-    const x=await fetch('https://rest.ably.io/channels/ttb-'+code+'/messages',{method:'POST',signal:c.signal,
-      headers:{Authorization:'Bearer '+Buffer.from(tok).toString('base64'),'Content-Type':'application/json'},
-      body:JSON.stringify({name:'s',data:JSON.stringify(view(s,-1))})});
-    if(x.status===401)SRV=null;
-  }catch(e){SRV=null}finally{clearTimeout(t)}
-}
-// Signed token request: lets a player's browser subscribe (only) to their own room channel. The key never leaves the server.
-function tokenRequest(code,clientId){
-  const keyName=ABLY.split(':')[0],secret=ABLY.slice(keyName.length+1);
-  const capability=JSON.stringify({['ttb-'+code]:['subscribe']});
-  const ttl=3600000,timestamp=Date.now(),nonce=rid(16);
-  const mac=crypto.createHmac('sha256',secret).update([keyName,ttl,capability,clientId,timestamp,nonce].join('\n')+'\n').digest('base64');
-  return{keyName,ttl,capability,clientId,timestamp,nonce,mac};
+    await fetch(FBU+'/live/'+code+'.json?auth='+encodeURIComponent(FBS),{method:'PUT',signal:c.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(view(s,-1))});
+  }catch(e){}finally{clearTimeout(t)}
 }
 async function tm(path,params){
   const u=new URL('https://api.themoviedb.org/3'+path);
@@ -78,7 +55,7 @@ function view(s,me){
   const q=s.phase==='lobby'?null:qOf(s);
   const left=s.buzzer!==null&&!s.done?Math.max(0,s.buzzAt+ANSWER_MS-Date.now()):0;
   return{v:s.v,code:s.code,phase:s.phase,players:s.players.map(p=>p.name),me,goal:s.goal,yf:s.yf,yt:s.yt,n:s.n,sc:s.sc,
-    qid:q?q.id:null,i:s.i,buzzer:s.buzzer,tried:s.tried,done:s.done,over:s.over,ev:s.ev,left,
+    qid:q?q.id:null,i:s.i,buzzer:s.buzzer,tried:s.tried,done:s.done,over:s.over,ev:s.ev,left,oleft:(!s.done&&s.buzzer===null&&s.openAt)?Math.max(0,s.openAt+ANSWER_MS-Date.now()):0,
     reveal:s.done&&q?{title:q.title,year:q.year}:null};
 }
 function lazy(s){ // answer timeout; also end the round if the other player never buzzes
@@ -122,12 +99,12 @@ module.exports=async(req,res)=>{
     const code=String(b.code||'').toUpperCase().replace(/[^A-Z]/g,'').slice(0,4);
     if(code.length!==4)return res.status(400).json({error:'Enter the 4-letter room code'});
     if(a==='token'){
-      if(!ABLY)return res.status(503).json({error:'Realtime not configured'});
+      if(!FBU)return res.status(503).json({error:'Realtime not configured'});
       const raw=await r(['GET',key(code)]);
       if(!raw)return res.status(404).json({error:'Room not found or expired'});
       const s=JSON.parse(raw);
       if(s.players.findIndex(p=>p.id===b.pid)<0)return res.status(403).json({error:'Not in this room'});
-      return res.json({token:tokenRequest(code,String(b.pid))});
+      return res.json({fb:FBU});
     }
     if(a==='state'){
       const raw=await r(['GET',key(code)]);
