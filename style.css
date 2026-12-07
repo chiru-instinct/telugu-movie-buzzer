@@ -31,3 +31,5 @@ canvas{position:fixed;inset:0;pointer-events:none}
 label{font-size:.85rem;opacity:.8}
 .buzz button{padding:44px 6px;font-size:1.8rem}
 .photos div i.bl{position:absolute;inset:0;border-radius:8px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);background:#0004}
+@keyframes unbl{from{backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);background:#0004}to{backdrop-filter:blur(0);-webkit-backdrop-filter:blur(0);background:#0000}}
+.photos div i.bl{animation:unbl 20s linear forwards}
