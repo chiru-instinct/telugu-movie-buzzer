@@ -7,14 +7,28 @@ const TMDB=process.env.TMDB_API_KEY||'';
 const ABLY=process.env.ABLY_API_KEY||'';
 const crypto=require('crypto');
 // Push the new room state to both phones (Ably). Best effort: phones still poll slowly as a fallback.
+let SRV=null;
+// Server-side token (publish only, identified client "srv"): Ably needs an identified client on this account type.
+async function srvTok(){
+  if(SRV&&SRV.exp>Date.now()+120000)return SRV.tok;
+  const keyName=ABLY.split(':')[0],secret=ABLY.slice(keyName.length+1);
+  const capability=JSON.stringify({'ttb-*':['publish']});
+  const ttl=3600000,timestamp=Date.now(),nonce=rid(16),clientId='srv';
+  const mac=crypto.createHmac('sha256',secret).update([keyName,ttl,capability,clientId,timestamp,nonce].join('\n')+'\n').digest('base64');
+  const x=await fetch('https://rest.ably.io/keys/'+keyName+'/requestToken',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({keyName,ttl,capability,clientId,timestamp,nonce,mac})});
+  const d=await x.json();if(!d.token)throw new Error('ably token');
+  SRV={tok:d.token,exp:d.expires||Date.now()+ttl};return SRV.tok;
+}
 async function pub(code,s){
   if(!ABLY)return;
-  const c=new AbortController(),t=setTimeout(()=>c.abort(),2500);
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),3000);
   try{
-    await fetch('https://rest.ably.io/channels/ttb-'+code+'/messages',{method:'POST',signal:c.signal,
-      headers:{Authorization:'Basic '+Buffer.from(ABLY).toString('base64'),'Content-Type':'application/json'},
+    const tok=await srvTok();
+    const x=await fetch('https://rest.ably.io/channels/ttb-'+code+'/messages',{method:'POST',signal:c.signal,
+      headers:{Authorization:'Bearer '+Buffer.from(tok).toString('base64'),'Content-Type':'application/json'},
       body:JSON.stringify({name:'s',data:JSON.stringify(view(s,-1))})});
-  }catch(e){}finally{clearTimeout(t)}
+    if(x.status===401)SRV=null;
+  }catch(e){SRV=null}finally{clearTimeout(t)}
 }
 // Signed token request: lets a player's browser subscribe (only) to their own room channel. The key never leaves the server.
 function tokenRequest(code,clientId){
@@ -103,7 +117,6 @@ module.exports=async(req,res)=>{
     }
     const code=String(b.code||'').toUpperCase().replace(/[^A-Z]/g,'').slice(0,4);
     if(code.length!==4)return res.status(400).json({error:'Enter the 4-letter room code'});
-    if(a==='pubtest'){const x=await fetch('https://rest.ably.io/channels/ttb-'+code+'/messages',{method:'POST',headers:{Authorization:'Basic '+Buffer.from(ABLY).toString('base64'),'Content-Type':'application/json'},body:JSON.stringify({name:'s',data:'{}'})});return res.json({st:x.status,t:(await x.text()).slice(0,300)})}
     if(a==='token'){
       if(!ABLY)return res.status(503).json({error:'Realtime not configured'});
       const raw=await r(['GET',key(code)]);
