@@ -4,7 +4,7 @@ let Q=[],TITLES=[],S=null,QM={},ME=null,POLL=null,LASTV=-1,CD=null;
 const $=s=>document.querySelector(s),app=$('#app');
 const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
 const norm=s=>(s||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
-const YMIN=1957,YMAX=2026;
+const YMIN=1950,YMAX=2026;
 const NT=new Map(); // normalized -> display title
 async function init(){
   Q=window.QUESTIONS;
