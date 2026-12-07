@@ -17,12 +17,12 @@ async function pub(code,s){
   }catch(e){}finally{clearTimeout(t)}
 }
 // Signed token request: lets a player's browser subscribe (only) to their own room channel. The key never leaves the server.
-function tokenRequest(code){
+function tokenRequest(code,clientId){
   const keyName=ABLY.split(':')[0],secret=ABLY.slice(keyName.length+1);
   const capability=JSON.stringify({['ttb-'+code]:['subscribe']});
   const ttl=3600000,timestamp=Date.now(),nonce=rid(16);
-  const mac=crypto.createHmac('sha256',secret).update([keyName,ttl,capability,'',timestamp,nonce].join('\n')+'\n').digest('base64');
-  return{keyName,ttl,capability,timestamp,nonce,mac};
+  const mac=crypto.createHmac('sha256',secret).update([keyName,ttl,capability,clientId,timestamp,nonce].join('\n')+'\n').digest('base64');
+  return{keyName,ttl,capability,clientId,timestamp,nonce,mac};
 }
 async function tm(path,params){
   const u=new URL('https://api.themoviedb.org/3'+path);
@@ -109,7 +109,7 @@ module.exports=async(req,res)=>{
       if(!raw)return res.status(404).json({error:'Room not found or expired'});
       const s=JSON.parse(raw);
       if(s.players.findIndex(p=>p.id===b.pid)<0)return res.status(403).json({error:'Not in this room'});
-      return res.json({token:tokenRequest(code)});
+      return res.json({token:tokenRequest(code,String(b.pid))});
     }
     if(a==='state'){
       const raw=await r(['GET',key(code)]);
