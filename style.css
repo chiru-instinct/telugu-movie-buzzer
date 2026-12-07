@@ -24,3 +24,9 @@ button{font:inherit;cursor:pointer;border:0;border-radius:12px;color:#fff}
 input{width:100%;padding:10px;border-radius:8px;border:0;margin:4px 0 10px;font:inherit}
 .small{font-size:.7rem;opacity:.7;text-align:center;margin-top:18px}
 canvas{position:fixed;inset:0;pointer-events:none}
+.card{background:#2a3d5c;border-radius:12px;padding:10px 12px;margin:10px 0}
+.code{font-size:3rem;font-weight:800;letter-spacing:10px;text-align:center;background:#fff;color:#14308a;border-radius:12px;padding:8px;margin:4px 0}
+.big.alt{background:#2f9e44}.big.go2{background:#d6336c}.big:disabled{opacity:.4}
+.err{color:#ff8787}.link{background:none;color:#adb5bd;text-decoration:underline;display:block;margin:10px auto}
+label{font-size:.85rem;opacity:.8}
+.buzz button{padding:44px 6px;font-size:1.8rem}
