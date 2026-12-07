@@ -30,3 +30,4 @@ canvas{position:fixed;inset:0;pointer-events:none}
 .err{color:#ff8787}.link{background:none;color:#adb5bd;text-decoration:underline;display:block;margin:10px auto}
 label{font-size:.85rem;opacity:.8}
 .buzz button{padding:44px 6px;font-size:1.8rem}
+.photos div i.bl{position:absolute;inset:0;border-radius:8px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);background:#0004}
