@@ -4,12 +4,14 @@ let Q=[],TITLES=[],S=null,QM={},ME=null,POLL=null,LASTV=-1,CD=null;
 const $=s=>document.querySelector(s),app=$('#app');
 const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
 const norm=s=>(s||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const YMIN=1957,YMAX=2026;
 const NT=new Map(); // normalized -> display title
 async function init(){
   Q=window.QUESTIONS;
   TITLES=window.TITLES||[];
   for(const{t,y}of TITLES){const n=norm(t);if(!NT.has(n))NT.set(n,{t,y})}
   for(const q of Q)QM[q.id]=q;
+
   const path=location.pathname.replace(/\/+$/,'').toLowerCase();
   const pm=path.match(/^\/r\/([a-z]{4})$/);
   const h=(pm?pm[1]:(location.hash||'')).replace(/[^A-Za-z]/g,'').toUpperCase();
@@ -44,13 +46,15 @@ function home(prefill){
   app.innerHTML=`<p class="msg">Online for 2 players. Each of you plays on your own phone. 4 actors appear, first to buzz types the movie they all acted in.</p>
   <label>Your name</label><input id="nm" maxlength="20" placeholder="Your name" value="${esc(localStorage.getItem('ttbname')||'')}">
   <div class="card"><label>First to (points)</label><input id="goal" type="number" value="5" min="1" max="20">
+  <label>Movie years (from - to)</label><div style="display:flex;gap:8px"><input id="yf" type="number" value="${YMIN}" min="${YMIN}" max="${YMAX}"><input id="yt" type="number" value="${YMAX}" min="${YMIN}" max="${YMAX}"></div>
+
   <button class="big" id="cr">Create room</button></div>
   <div class="card"><label>Room code</label><input id="cd" maxlength="4" placeholder="ABCD" value="${esc(prefill||'')}" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:6px;text-align:center">
   <button class="big alt" id="jn">Join room</button></div>
   <p class="msg err" id="err"></p>
   <p class="small">${Q.length} Telugu movies, ${TITLES.length} titles in suggestions. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
   const nm=()=>{const v=$('#nm').value.trim();localStorage.setItem('ttbname',v);return v};
-  $('#cr').onclick=async()=>{const j=await api({action:'create',name:nm()||'Player 1',goal:$('#goal').value});if(j.error)return $('#err').textContent=j.error;ME={code:j.state.code,pid:j.pid};save();history.pushState(null,'','/r/'+ME.code);start()};
+  $('#cr').onclick=async()=>{const j=await api({action:'create',name:nm()||'Player 1',goal:$('#goal').value,yf:$('#yf').value,yt:$('#yt').value});if(j.error)return $('#err').textContent=j.error;ME={code:j.state.code,pid:j.pid};save();history.pushState(null,'','/r/'+ME.code);start()};
   $('#jn').onclick=async()=>{const j=await api({action:'join',code:$('#cd').value,name:nm()||'Player 2'});if(j.error)return $('#err').textContent=j.error;ME={code:j.state.code,pid:j.pid};save();history.pushState(null,'','/r/'+ME.code);start()};
   if(prefill)$('#nm').focus();
 }
@@ -111,6 +115,7 @@ function render(){
   if(S.phase==='lobby'){
     const two=S.players.length>=2;
     app.innerHTML=`<p class="msg">Room code</p><div class="code">${S.code}</div>
+    <p class="small">Movies from ${S.yf>1900?S.yf:YMIN} to ${S.yt<2100?S.yt:YMAX}: ${S.n} movies</p>
     <p class="msg">${two?`${esc(S.players[1])} joined!`:'Share this link or code with your friend. Waiting for them to join…'}</p>
     <button class="big" id="sh">Share invite link</button>
     <p class="small" id="lk">${esc(link())}</p>
