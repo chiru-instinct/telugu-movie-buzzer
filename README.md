@@ -10,3 +10,5 @@ Data: questions.js and titles.js are static snapshots generated once with a TMDB
 (gen.mjs / gen-titles.mjs). The key is never in the repo or the site. Regenerate to refresh.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+Online mode: a typed answer is correct if it is the stored movie, or any movie whose TMDB cast contains all 4 shown actors (server-side check, key in the TMDB_API_KEY env var, never in the repo).
