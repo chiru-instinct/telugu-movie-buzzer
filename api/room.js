@@ -81,12 +81,13 @@ function view(s,me){
     qid:q?q.id:null,i:s.i,buzzer:s.buzzer,tried:s.tried,done:s.done,over:s.over,ev:s.ev,left,
     reveal:s.done&&q?{title:q.title,year:q.year}:null};
 }
-function lazy(s){ // answer timeout
+function lazy(s){ // answer timeout; also end the round if the other player never buzzes
+  if(s.phase==='play'&&!s.done&&s.buzzer===null&&s.openAt&&Date.now()>s.openAt+ANSWER_MS){s.done=true;s.ev={t:'none',who:s.tried[0]?0:1,text:''};return true}
   if(s.phase==='play'&&!s.done&&s.buzzer!==null&&Date.now()>s.buzzAt+ANSWER_MS){wrong(s,s.buzzer,'(no answer)',true);return true}
   return false;
 }
 function wrong(s,i,text,timeout){
-  s.tried[i]=true;s.buzzer=null;
+  s.tried[i]=true;s.buzzer=null;s.openAt=Date.now();
   if(s.tried[0]&&s.tried[1]){s.done=true;s.ev={t:'none',who:i,text}}
   else s.ev={t:timeout?'timeout':'wrong',who:i,text};
 }
@@ -131,7 +132,7 @@ module.exports=async(req,res)=>{
       let s=JSON.parse(raw);
       const me=s.players.findIndex(p=>p.id===b.pid);
       if(me<0)return res.status(403).json({error:'Not in this room'});
-      const needs=s.phase==='play'&&!s.done&&s.buzzer!==null&&Date.now()>s.buzzAt+ANSWER_MS;
+      const needs=s.phase==='play'&&!s.done&&((s.buzzer!==null&&Date.now()>s.buzzAt+ANSWER_MS)||(s.buzzer===null&&s.openAt&&Date.now()>s.openAt+ANSWER_MS));
       if(needs){
         s=await withLock(code,async()=>{const s2=JSON.parse(await r(['GET',key(code)]));if(lazy(s2)){s2.v++;await r(['SET',key(code),JSON.stringify(s2),'EX',TTL]);await pub(code,s2)}return s2});
       }
@@ -160,7 +161,7 @@ module.exports=async(req,res)=>{
         if(a==='start'&&me!==0)return{status:403,error:'Only the host can start'};
         if(a==='start'&&s.phase!=='lobby')return{state:view(s,me)};
         if(a==='rematch'&&!s.over)return{state:view(s,me)};
-        s.phase='play';s.sc=[0,0];s.deck=shuffle(Q.map(q=>q.id));s.i=0;s.buzzer=null;s.tried=[false,false];s.done=false;s.over=false;s.ev=null;
+        s.openAt=0;s.phase='play';s.sc=[0,0];s.deck=shuffle(Q.map(q=>q.id));s.i=0;s.buzzer=null;s.tried=[false,false];s.done=false;s.over=false;s.ev=null;
       }else if(s.phase!=='play')return{status:409,error:'Game has not started'};
       else{
         lazy(s);
@@ -178,7 +179,7 @@ module.exports=async(req,res)=>{
           }else wrong(s,me,text,false);
         }else if(a==='next'){
           if(!s.done||s.over||b.i!==s.i)return{state:view(s,me),pid};
-          s.i=(s.i+1)%s.deck.length;s.buzzer=null;s.tried=[false,false];s.done=false;s.ev=null;
+          s.openAt=0;s.i=(s.i+1)%s.deck.length;s.buzzer=null;s.tried=[false,false];s.done=false;s.ev=null;
         }else return{status:400,error:'Unknown action'};
       }
       s.v++;
