@@ -127,7 +127,7 @@ function render(){
   const msg=evText();
   const mine=S.buzzer===S.me&&!S.done;
   app.innerHTML=`${scoreHtml()}
-  <div class="photos">${q.actors.map((a,i)=>`<div style="background-image:url(${IMG}${a.photo})">${i===S.qid%4&&!S.done?`<i class="bl" style="animation-delay:-${((Date.now()-BLT0)/1000).toFixed(2)}s"></i>`:''}${S.done?`<span>${esc(a.name)}</span>`:''}</div>`).join('')}</div>
+  <div class="photos">${q.actors.map((a,i)=>`<div style="background-image:url(${IMG}${a.photo})">${i===0&&!S.done?`<i class="bl" style="animation-delay:-${((Date.now()-BLT0)/1000).toFixed(2)}s"></i>`:''}${S.done?`<span>${esc(a.name)}</span>`:''}</div>`).join('')}</div>
   <div class="msg" id="msg">${msg}</div><div class="msg small" id="cdn"></div>
   ${S.buzzer===null&&!S.done?`<div class="buzz"><button id="bz" ${S.tried[S.me]?'disabled':''}>${S.tried[S.me]?'Locked this round':'BUZZ!'}</button></div>`:''}
   ${mine?`<div class="ans"><input id="ain" placeholder="Type the movie name…" autocomplete="off" autocapitalize="words" enterkeyhint="go"><ul class="sugg" id="sug" hidden></ul><button class="go" id="sub">Answer</button></div>`:''}
