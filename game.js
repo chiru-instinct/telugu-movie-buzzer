@@ -10,8 +10,11 @@ async function init(){
   TITLES=window.TITLES||[];
   for(const{t,y}of TITLES){const n=norm(t);if(!NT.has(n))NT.set(n,{t,y})}
   for(const q of Q)QM[q.id]=q;
-  const h=(location.hash||'').replace(/[^A-Za-z]/g,'').toUpperCase();
+  const path=location.pathname.replace(/\/+$/,'').toLowerCase();
+  const pm=path.match(/^\/r\/([a-z]{4})$/);
+  const h=(pm?pm[1]:(location.hash||'')).replace(/[^A-Za-z]/g,'').toUpperCase();
   const sv=JSON.parse(localStorage.getItem('ttb')||'null');
+  if(path==='/home'||path==='/new'){home('');return}
   if(sv&&(!h||h===sv.code)){ME=sv;start()}else home(h);
 }
 function suggest(q){
@@ -34,6 +37,8 @@ async function api(body){
     if(!r.ok)return{error:j.error||'Error',status:r.status};return j;
   }catch(e){return{error:'No connection'}}
 }
+function goHome(){stop();S=null;ME=null;localStorage.removeItem('ttb');history.pushState(null,'','/home');home('')}
+addEventListener('popstate',()=>{if(/^\/(home|new)\/?$/i.test(location.pathname)){stop();S=null;ME=null;localStorage.removeItem('ttb');home('')}});
 function home(prefill){
   stop();S=null;ME=null;localStorage.removeItem('ttb');
   app.innerHTML=`<p class="msg">Online for 2 players. Each of you plays on your own phone. 4 actors appear, first to buzz types the movie they all acted in.</p>
@@ -45,8 +50,8 @@ function home(prefill){
   <p class="msg err" id="err"></p>
   <p class="small">${Q.length} Telugu movies, ${TITLES.length} titles in suggestions. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
   const nm=()=>{const v=$('#nm').value.trim();localStorage.setItem('ttbname',v);return v};
-  $('#cr').onclick=async()=>{const j=await api({action:'create',name:nm()||'Player 1',goal:$('#goal').value});if(j.error)return $('#err').textContent=j.error;ME={code:j.state.code,pid:j.pid};save();location.hash=ME.code;start()};
-  $('#jn').onclick=async()=>{const j=await api({action:'join',code:$('#cd').value,name:nm()||'Player 2'});if(j.error)return $('#err').textContent=j.error;ME={code:j.state.code,pid:j.pid};save();location.hash=ME.code;start()};
+  $('#cr').onclick=async()=>{const j=await api({action:'create',name:nm()||'Player 1',goal:$('#goal').value});if(j.error)return $('#err').textContent=j.error;ME={code:j.state.code,pid:j.pid};save();history.pushState(null,'','/r/'+ME.code);start()};
+  $('#jn').onclick=async()=>{const j=await api({action:'join',code:$('#cd').value,name:nm()||'Player 2'});if(j.error)return $('#err').textContent=j.error;ME={code:j.state.code,pid:j.pid};save();history.pushState(null,'','/r/'+ME.code);start()};
   if(prefill)$('#nm').focus();
 }
 const save=()=>localStorage.setItem('ttb',JSON.stringify(ME));
@@ -73,7 +78,7 @@ async function poll(first){
   if(!ME)return;
   const j=await api({action:'state',code:ME.code,pid:ME.pid,v:LASTV});
   if(!ME)return;
-  if(j.error&&(j.status===404||j.status===403)){app.innerHTML='';home();$('#err').textContent=j.error;return}
+  if(j.error&&(j.status===404||j.status===403)){app.innerHTML='';history.replaceState(null,'','/home');home();$('#err').textContent=j.error;return}
   if(j.state&&(j.state.v!==LASTV)){LASTV=j.state.v;S=j.state;render()}
   else if(j.state){S.left=j.state.left;tick()}
   POLL=setTimeout(poll,RTOK?4000:(S&&S.phase==='play'?900:1500));
@@ -83,7 +88,7 @@ async function act(action,extra){
   if(j.state){LASTV=j.state.v;S=j.state;render()}
   else if(j.error){const e=$('#err');if(e)e.textContent=j.error}
 }
-const link=()=>location.origin+location.pathname+'#'+ME.code;
+const link=()=>location.origin+'/r/'+ME.code;
 function evText(){
   const e=S.ev;if(!e)return S.phase==='play'?'Buzz first!':'';
   const w=S.players[e.who],you=e.who===S.me;
@@ -114,7 +119,7 @@ function render(){
     <p class="msg err" id="err"></p><button class="link" id="lv">Leave room</button>`;
     $('#sh').onclick=async()=>{const t=`Join my Telugu movie quiz! Room ${S.code}: ${link()}`;if(navigator.share){try{await navigator.share({text:t});return}catch(e){}}try{await navigator.clipboard.writeText(t);$('#sh').textContent='Link copied!'}catch(e){}};
     if($('#st'))$('#st').onclick=()=>act('start');
-    $('#lv').onclick=()=>{location.hash='';home()};
+    $('#lv').onclick=goHome;
     return;
   }
   const q=QM[S.qid];
@@ -127,7 +132,8 @@ function render(){
   ${mine?`<div class="ans"><input id="ain" placeholder="Type the movie name…" autocomplete="off" autocapitalize="words" enterkeyhint="go"><ul class="sugg" id="sug" hidden></ul><button class="go" id="sub">Answer</button></div>`:''}
   ${S.done&&!S.over?`<button class="big" id="nx">Next</button>`:''}
   ${S.over?`<button class="big" id="rm">Play again</button>`:''}
-  <p class="msg err" id="err"></p><p class="small">Room ${S.code}</p>`;
+  <p class="msg err" id="err"></p><p class="small">Room ${S.code}</p><button class="link" id="hm">Leave game / Home</button>`;
+  $('#hm').onclick=goHome;
   if($('#bz'))$('#bz').onclick=()=>act('buzz');
   if($('#nx'))$('#nx').onclick=()=>act('next');
   if($('#rm'))$('#rm').onclick=()=>act('rematch');
