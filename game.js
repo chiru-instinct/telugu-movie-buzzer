@@ -123,10 +123,11 @@ function render(){
     return;
   }
   const q=QM[S.qid];
+  if(BLK!==S.qid+'/'+S.i){BLK=S.qid+'/'+S.i;BLT0=Date.now()}
   const msg=evText();
   const mine=S.buzzer===S.me&&!S.done;
   app.innerHTML=`${scoreHtml()}
-  <div class="photos">${q.actors.map((a,i)=>`<div style="background-image:url(${IMG}${a.photo})">${i===S.qid%4&&!S.done?'<i class="bl"></i>':''}${S.done?`<span>${esc(a.name)}</span>`:''}</div>`).join('')}</div>
+  <div class="photos">${q.actors.map((a,i)=>`<div style="background-image:url(${IMG}${a.photo})">${i===S.qid%4&&!S.done?`<i class="bl" style="animation-delay:-${((Date.now()-BLT0)/1000).toFixed(2)}s"></i>`:''}${S.done?`<span>${esc(a.name)}</span>`:''}</div>`).join('')}</div>
   <div class="msg" id="msg">${msg}</div><div class="msg small" id="cdn"></div>
   ${S.buzzer===null&&!S.done?`<div class="buzz"><button id="bz" ${S.tried[S.me]?'disabled':''}>${S.tried[S.me]?'Locked this round':'BUZZ!'}</button></div>`:''}
   ${mine?`<div class="ans"><input id="ain" placeholder="Type the movie name…" autocomplete="off" autocapitalize="words" enterkeyhint="go"><ul class="sugg" id="sug" hidden></ul><button class="go" id="sub">Answer</button></div>`:''}
@@ -161,7 +162,7 @@ function render(){
     inp.addEventListener('blur',()=>setTimeout(()=>{if(sug)sug.hidden=true},150));
   }
 }
-let LEFT0=0,LEFTAT=0;
+let LEFT0=0,LEFTAT=0,BLK='',BLT0=0;
 function tick(){
   clearInterval(CD);const el=$('#cdn');if(!el||!S||S.done||S.buzzer===null){if(el)el.textContent='';return}
   LEFT0=S.left;LEFTAT=Date.now();
