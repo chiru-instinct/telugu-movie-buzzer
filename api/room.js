@@ -3,6 +3,33 @@ const URL_=process.env.KV_REST_API_URL||process.env.UPSTASH_REDIS_REST_URL;
 const TOK=process.env.KV_REST_API_TOKEN||process.env.UPSTASH_REDIS_REST_TOKEN;
 const Q=require('./_q.json');
 const TTL=6*3600, ANSWER_MS=20000;
+const TMDB=process.env.TMDB_API_KEY||'';
+async function tm(path,params){
+  const u=new URL('https://api.themoviedb.org/3'+path);
+  for(const k in params||{})u.searchParams.set(k,params[k]);
+  const h={};
+  if(TMDB.length>40)h.Authorization='Bearer '+TMDB;else u.searchParams.set('api_key',TMDB);
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),4000);
+  try{const x=await fetch(u,{headers:h,signal:c.signal});if(!x.ok)throw new Error('tmdb '+x.status);return await x.json()}finally{clearTimeout(t)}
+}
+// Correct if the typed movie is the stored one, or any movie whose TMDB cast has all shown actors.
+async function judge(text,q){
+  if(norm(text)===norm(q.title))return{ok:true};
+  if(!TMDB||!norm(text))return{ok:false};
+  try{
+    const found=await tm('/search/movie',{query:text,include_adult:'false'});
+    const n=norm(text);
+    const cands=(found.results||[]).filter(m=>norm(m.title)===n||norm(m.original_title)===n).slice(0,5);
+    const want=(q.a||[]).map(norm);
+    const hits=await Promise.all(cands.map(async m=>{
+      if(m.id===q.id)return true;
+      const cr=await tm('/movie/'+m.id+'/credits');
+      const have=new Set((cr.cast||[]).map(c=>norm(c.name)));
+      return want.length>0&&want.every(x=>have.has(x));
+    }));
+    return{ok:hits.some(Boolean),alt:true};
+  }catch(e){return{ok:false}}
+}
 async function r(cmd){
   const res=await fetch(URL_,{method:'POST',headers:{Authorization:'Bearer '+TOK,'Content-Type':'application/json'},body:JSON.stringify(cmd)});
   const j=await res.json();if(j.error)throw new Error(j.error);return j.result;
@@ -69,6 +96,11 @@ module.exports=async(req,res)=>{
       if(String(b.v)===String(s.v)&&!(s.buzzer!==null&&!s.done))return res.json({same:true});
       return res.json({state:view(s,me)});
     }
+    let verdict=null;
+    if(a==='answer'){
+      const raw0=await r(['GET',key(code)]);
+      if(raw0){const s0=JSON.parse(raw0);if(s0.phase==='play'&&s0.deck.length){const q0=qOf(s0);verdict={qid:q0.id,text:String(b.text||'').slice(0,120),res:await judge(String(b.text||'').slice(0,120),q0)}}}
+    }
     const out=await withLock(code,async()=>{
       const raw=await r(['GET',key(code)]);
       if(!raw)return{status:404,error:'Room not found or expired'};
@@ -97,7 +129,8 @@ module.exports=async(req,res)=>{
         }else if(a==='answer'){
           if(s.buzzer!==me||s.done)return{state:view(s,me),pid};
           const q=qOf(s),text=String(b.text||'').slice(0,120);
-          if(norm(text)===norm(q.title)){
+          const ok=norm(text)===norm(q.title)||(verdict&&verdict.qid===q.id&&verdict.text===text&&verdict.res.ok);
+          if(ok){
             s.sc[me]++;s.done=true;s.buzzer=null;
             if(s.sc[me]>=s.goal){s.over=true;s.ev={t:'win',who:me,text}}else s.ev={t:'right',who:me,text};
           }else wrong(s,me,text,false);
