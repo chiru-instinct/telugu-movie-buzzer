@@ -54,10 +54,10 @@ function stop(){closeRt();clearTimeout(POLL);POLL=null;clearInterval(CD);CD=null
 function closeRt(){RTOK=false;if(RT){try{RT.close()}catch(e){}RT=null}}
 // Realtime push (Ably): the server publishes every room change; polling stays as a slow fallback.
 function rt(){
-  if(typeof Ably==='undefined'||!ME)return;
+  if(typeof AblyPubSub==='undefined'||!ME)return;
   const code=ME.code;
   try{
-    RT=new Ably.Realtime({authCallback:(p,cb)=>{api({action:'token',code:ME.code,pid:ME.pid}).then(j=>j.token?cb(null,j.token):cb(new Error(j.error||'token')))}});
+    RT=AblyPubSub.createClient({authCallback:(p,cb)=>{api({action:'token',code:ME.code,pid:ME.pid}).then(j=>j.token?cb(null,j.token):cb(new Error(j.error||'token')))}});
     RT.connection.on('connected',()=>{RTOK=true});
     RT.connection.on(['disconnected','suspended','failed','closed'],()=>{RTOK=false});
     RT.channels.get('ttb-'+code).subscribe('s',m=>{
