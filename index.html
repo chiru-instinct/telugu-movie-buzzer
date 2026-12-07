@@ -2,85 +2,19 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Guess the Telugu Movie</title>
-<style>
-*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#1b2a41;color:#fff;min-height:100vh;display:flex;flex-direction:column;align-items:center}
-h1{font-size:1.4rem;margin:14px 8px 6px;text-align:center;background:#fff;color:#14308a;padding:6px 14px;border-radius:8px;border:3px solid #14308a}
-#app{width:100%;max-width:640px;padding:8px 12px 30px}
-.photos{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:10px 0}
-.photos div{aspect-ratio:2/3;background:#334 center/cover no-repeat;border-radius:8px;position:relative}
-.photos span{position:absolute;bottom:0;left:0;right:0;font-size:.62rem;background:#000b;padding:2px;text-align:center}
-.score{display:flex;justify-content:space-between;gap:10px;margin:8px 0}
-.p{flex:1;background:#2a3d5c;border-radius:12px;padding:10px;text-align:center;border:3px solid transparent}
-.p b{display:block;font-size:1.8rem}.p.on{border-color:#ffd84d}.p.lock{opacity:.45}
-.buzz{display:flex;gap:10px;margin:8px 0}
-button{font:inherit;cursor:pointer;border:0;border-radius:12px;color:#fff}
-.buzz button{flex:1;padding:22px 6px;font-size:1.2rem;font-weight:700;background:#d6336c}
-.buzz button:nth-child(2){background:#2f9e44}.buzz button:disabled{opacity:.35}
-.opts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
-.opts button{padding:14px 6px;background:#3b5bdb;font-weight:600}
-.opts button.ok{background:#2f9e44}.opts button.bad{background:#c92a2a}
-.msg{min-height:1.6em;text-align:center;font-size:1.05rem;margin:6px 0}
-.big{width:100%;padding:14px;background:#f08c00;font-weight:700;margin-top:8px}
-input{width:100%;padding:10px;border-radius:8px;border:0;margin:4px 0 10px;font:inherit}
-.small{font-size:.7rem;opacity:.7;text-align:center;margin-top:18px}
-canvas{position:fixed;inset:0;pointer-events:none}
-</style></head><body>
+<link rel="stylesheet" href="style.css">
+</head><body>
 <h1>GUESS THE MOVIE NAME!</h1>
 <div id="app"></div>
 <canvas id="c"></canvas>
-<script src="questions.js"></script><script>
-const IMG='https://image.tmdb.org/t/p/w185';
-let Q=[],S={};
-const $=s=>document.querySelector(s),app=$('#app');
-const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
-async function init(){
-  Q=window.QUESTIONS;
-  home();
-}
-function home(){
-  app.innerHTML=`<p class="msg">Two players. 4 actors appear. First to buzz names the one movie they all acted in.</p>
-  <label>Player 1 (key A)</label><input id="n1" value="Player 1">
-  <label>Player 2 (key L)</label><input id="n2" value="Player 2">
-  <label>First to (points)</label><input id="goal" type="number" value="5" min="1" max="20">
-  <button class="big" id="go">Start</button>
-  <p class="small">${Q.length} Telugu movies. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
-  $('#go').onclick=()=>{S={n:[$('#n1').value||'P1',$('#n2').value||'P2'],sc:[0,0],goal:+$('#goal').value||5,deck:shuffle(Q),i:-1};next()};
-}
-function next(){
-  S.i++;S.buzzer=null;S.tried=[false,false];S.done=false;
-  const q=S.deck[S.i];
-  const decoys=shuffle(Q.filter(x=>x.title!==q.title)).slice(0,3).map(x=>x.title);
-  S.q=q;S.opts=shuffle([q.title,...decoys]);
-  render('Buzz first! (P1: A, P2: L)');
-}
-function render(msg,reveal){
-  const q=S.q;
-  app.innerHTML=`<div class="score">${[0,1].map(i=>`<div class="p ${S.buzzer===i?'on':''} ${S.tried[i]?'lock':''}">${S.n[i]}<b>${S.sc[i]}/${S.goal}</b></div>`).join('')}</div>
-  <div class="photos">${q.actors.map(a=>`<div style="background-image:url(${IMG}${a.photo})">${reveal?`<span>${a.name}</span>`:''}</div>`).join('')}</div>
-  <div class="msg">${msg}</div>
-  ${S.buzzer===null&&!S.done?`<div class="buzz"><button id="b0" ${S.tried[0]?'disabled':''}>${S.n[0]}</button><button id="b1" ${S.tried[1]?'disabled':''}>${S.n[1]}</button></div>`:''}
-  <div class="opts">${S.opts.map(o=>`<button data-o="${o.replace(/"/g,'&quot;')}" ${S.buzzer===null||S.done?'disabled':''} class="${reveal&&o===q.title?'ok':''}">${o}</button>`).join('')}</div>
-  ${S.done?`<button class="big" id="nx">${S.over?'Play again':'Next'}</button>`:''}`;
-  if($('#b0')){$('#b0').onclick=()=>buzz(0);$('#b1').onclick=()=>buzz(1)}
-  app.querySelectorAll('.opts button').forEach(b=>b.onclick=()=>answer(b.dataset.o,b));
-  if($('#nx'))$('#nx').onclick=S.over?home:next;
-}
-function buzz(i){if(S.buzzer!==null||S.done||S.tried[i])return;S.buzzer=i;render(`${S.n[i]} buzzed! Pick the movie.`)}
-function answer(o){
-  const i=S.buzzer;if(i===null||S.done)return;
-  if(o===S.q.title){S.sc[i]++;S.done=true;
-    if(S.sc[i]>=S.goal){S.over=true;render(`🏆 ${S.n[i]} WINS! It was ${S.q.title} (${S.q.year})`,true);confetti();return}
-    render(`✅ ${S.n[i]} is right: ${S.q.title} (${S.q.year})`,true);
-  }else{
-    S.tried[i]=true;S.buzzer=null;
-    if(S.tried[0]&&S.tried[1]){S.done=true;render(`Nobody got it. It was ${S.q.title} (${S.q.year})`,true)}
-    else render(`❌ ${S.n[i]} is wrong. ${S.n[1-i]}, buzz!`);
-  }
-}
-addEventListener('keydown',e=>{if(!S.q||S.over&&S.done)return;const k=e.key.toLowerCase();if(k==='a')buzz(0);if(k==='l')buzz(1);
-  if(S.done&&(e.key==='Enter'||e.key===' ')&&$('#nx'))$('#nx').click()});
-function confetti(){const c=$('#c'),x=c.getContext('2d');c.width=innerWidth;c.height=innerHeight;
-  const P=Array.from({length:160},()=>({x:Math.random()*c.width,y:-Math.random()*c.height,v:2+Math.random()*4,r:3+Math.random()*5,h:Math.random()*360}));
-  let f=0;(function t(){x.clearRect(0,0,c.width,c.height);P.forEach(p=>{p.y+=p.v;x.fillStyle=`hsl(${p.h},90%,60%)`;x.fillRect(p.x,p.y,p.r,p.r*1.6)});if(f++<260)requestAnimationFrame(t);else x.clearRect(0,0,c.width,c.height)})()}
-init();
-</script></body></html>
+<script src="questions.js"></script>
+<script src="titles1.js"></script>
+<script src="titles2.js"></script>
+<script src="titles3.js"></script>
+<script src="titles4.js"></script>
+<script src="titles5.js"></script>
+<script src="titles6.js"></script>
+<script src="titles7.js"></script>
+<script src="titles8.js"></script>
+<script src="game.js"></script>
+</body></html>
