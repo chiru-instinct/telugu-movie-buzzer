@@ -4,6 +4,26 @@ const TOK=process.env.KV_REST_API_TOKEN||process.env.UPSTASH_REDIS_REST_TOKEN;
 const Q=require('./_q.json');
 const TTL=6*3600, ANSWER_MS=20000;
 const TMDB=process.env.TMDB_API_KEY||'';
+const ABLY=process.env.ABLY_API_KEY||'';
+const crypto=require('crypto');
+// Push the new room state to both phones (Ably). Best effort: phones still poll slowly as a fallback.
+async function pub(code,s){
+  if(!ABLY)return;
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),2500);
+  try{
+    await fetch('https://rest.ably.io/channels/ttb-'+code+'/messages',{method:'POST',signal:c.signal,
+      headers:{Authorization:'Basic '+Buffer.from(ABLY).toString('base64'),'Content-Type':'application/json'},
+      body:JSON.stringify({name:'s',data:JSON.stringify(view(s,-1))})});
+  }catch(e){}finally{clearTimeout(t)}
+}
+// Signed token request: lets a player's browser subscribe (only) to their own room channel. The key never leaves the server.
+function tokenRequest(code){
+  const keyName=ABLY.split(':')[0],secret=ABLY.slice(keyName.length+1);
+  const capability=JSON.stringify({['ttb-'+code]:['subscribe']});
+  const ttl=3600000,timestamp=Date.now(),nonce=rid(16);
+  const mac=crypto.createHmac('sha256',secret).update([keyName,ttl,capability,'',timestamp,nonce].join('\n')+'\n').digest('base64');
+  return{keyName,ttl,capability,timestamp,nonce,mac};
+}
 async function tm(path,params){
   const u=new URL('https://api.themoviedb.org/3'+path);
   for(const k in params||{})u.searchParams.set(k,params[k]);
@@ -83,6 +103,14 @@ module.exports=async(req,res)=>{
     }
     const code=String(b.code||'').toUpperCase().replace(/[^A-Z]/g,'').slice(0,4);
     if(code.length!==4)return res.status(400).json({error:'Enter the 4-letter room code'});
+    if(a==='token'){
+      if(!ABLY)return res.status(503).json({error:'Realtime not configured'});
+      const raw=await r(['GET',key(code)]);
+      if(!raw)return res.status(404).json({error:'Room not found or expired'});
+      const s=JSON.parse(raw);
+      if(s.players.findIndex(p=>p.id===b.pid)<0)return res.status(403).json({error:'Not in this room'});
+      return res.json({token:tokenRequest(code)});
+    }
     if(a==='state'){
       const raw=await r(['GET',key(code)]);
       if(!raw)return res.status(404).json({error:'Room not found or expired'});
@@ -91,7 +119,7 @@ module.exports=async(req,res)=>{
       if(me<0)return res.status(403).json({error:'Not in this room'});
       const needs=s.phase==='play'&&!s.done&&s.buzzer!==null&&Date.now()>s.buzzAt+ANSWER_MS;
       if(needs){
-        s=await withLock(code,async()=>{const s2=JSON.parse(await r(['GET',key(code)]));if(lazy(s2)){s2.v++;await r(['SET',key(code),JSON.stringify(s2),'EX',TTL])}return s2});
+        s=await withLock(code,async()=>{const s2=JSON.parse(await r(['GET',key(code)]));if(lazy(s2)){s2.v++;await r(['SET',key(code),JSON.stringify(s2),'EX',TTL]);await pub(code,s2)}return s2});
       }
       if(String(b.v)===String(s.v)&&!(s.buzzer!==null&&!s.done))return res.json({same:true});
       return res.json({state:view(s,me)});
@@ -141,6 +169,7 @@ module.exports=async(req,res)=>{
       }
       s.v++;
       await r(['SET',key(code),JSON.stringify(s),'EX',TTL]);
+      await pub(code,s);
       return{state:view(s,me),pid};
     });
     if(out.error)return res.status(out.status||400).json({error:out.error});
