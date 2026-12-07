@@ -1,5 +1,5 @@
 const IMG='https://image.tmdb.org/t/p/w185';
-let RT=null,RTOK=false;
+let RTOK=false;
 let Q=[],TITLES=[],S=null,QM={},ME=null,POLL=null,LASTV=-1,CD=null;
 const $=s=>document.querySelector(s),app=$('#app');
 const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
@@ -60,22 +60,28 @@ function home(prefill){
 }
 const save=()=>localStorage.setItem('ttb',JSON.stringify(ME));
 function stop(){closeRt();clearTimeout(POLL);POLL=null;clearInterval(CD);CD=null}
-function closeRt(){RTOK=false;if(RT){try{RT.close()}catch(e){}RT=null}}
-// Realtime push (Ably): the server publishes every room change; polling stays as a slow fallback.
+function closeRt(){RTOK=false;clearTimeout(TO);if(ES){try{ES.close()}catch(e){}ES=null}}
+// Realtime push (Firebase Realtime Database): the server writes every room change, phones stream it. Polling stays as a slow safety net.
+let ES=null,TO=null;
 function rt(){
-  if(typeof AblyPubSub==='undefined'||!ME)return;
+  if(!ME||typeof EventSource==='undefined')return;
   const code=ME.code;
-  try{
-    RT=AblyPubSub.createClient({authCallback:(p,cb)=>{api({action:'token',code:ME.code,pid:ME.pid}).then(j=>j.token?cb(null,j.token):cb(new Error(j.error||'token')))}});
-    RT.connection.on('connected',()=>{RTOK=true});
-    RT.connection.on(['disconnected','suspended','failed','closed'],()=>{RTOK=false});
-    RT.channels.get('ttb-'+code).subscribe('s',m=>{
+  api({action:'token',code,pid:ME.pid}).then(j=>{
+    if(!j.fb||!ME||ME.code!==code)return;
+    ES=new EventSource(j.fb+'/live/'+code+'.json');
+    const on=e=>{
+      RTOK=true;
       if(!ME||ME.code!==code)return;
-      let st=m.data;try{if(typeof st==='string')st=JSON.parse(st)}catch(e){return}
-      if(!S||st.v<=LASTV)return;
+      let m;try{m=JSON.parse(e.data)}catch(x){return}
+      const st=m&&m.path==='/'?m.data:null;
+      if(!st||typeof st!=='object'||!S||st.v<=LASTV)return;
+      for(const k of['buzzer','ev','qid','reveal'])if(st[k]===undefined)st[k]=null;
       st.me=S.me;LASTV=st.v;S=st;render();
-    });
-  }catch(e){RTOK=false}
+    };
+    ES.addEventListener('put',on);ES.addEventListener('patch',on);
+    ES.onopen=()=>{RTOK=true};
+    ES.onerror=()=>{RTOK=false};
+  });
 }
 function start(){stop();LASTV=-1;S=null;poll(true);rt()}
 async function poll(first){
@@ -144,7 +150,7 @@ function render(){
   if($('#nx'))$('#nx').onclick=()=>act('next');
   if($('#rm'))$('#rm').onclick=()=>act('rematch');
   if(S.over)confetti();
-  tick();
+  tick();armExpiry();
   const inp=$('#ain');
   if(inp){
     inp.focus();
@@ -168,6 +174,7 @@ function render(){
   }
 }
 let LEFT0=0,LEFTAT=0,BLK='',BLT0=0;
+function armExpiry(){clearTimeout(TO);if(!S||S.phase!=='play'||S.done)return;const ms=S.buzzer!==null?S.left:S.oleft;if(ms>0)TO=setTimeout(()=>poll(),ms+150)}
 function tick(){
   clearInterval(CD);const el=$('#cdn');if(!el||!S||S.done||S.buzzer===null){if(el)el.textContent='';return}
   LEFT0=S.left;LEFTAT=Date.now();
