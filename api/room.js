@@ -23,6 +23,21 @@ async function tm(path,params){
   const c=new AbortController(),t=setTimeout(()=>c.abort(),4000);
   try{const x=await fetch(u,{headers:h,signal:c.signal});if(!x.ok)throw new Error('tmdb '+x.status);return await x.json()}finally{clearTimeout(t)}
 }
+// Lead hero / heroine of a movie, by TMDB cast gender (cached per server instance).
+const LC=new Map();
+async function leadFor(q){
+  const a=(q&&q.a||[]).filter(Boolean);
+  const fb=()=>({name:a[0]||'Unknown',photo:''});
+  if(!TMDB||!q)return fb();
+  try{
+    let c=LC.get(q.id);
+    if(!c){const cr=await tm('/movie/'+q.id+'/credits');c=(cr.cast||[]).slice().sort((x,y)=>x.order-y.order).slice(0,5).filter(p=>p.profile_path).map(p=>({name:p.name,photo:p.profile_path,g:p.gender}));LC.set(q.id,c)}
+    const opts=[c.find(p=>p.g===2),c.find(p=>p.g===1)].filter(Boolean);
+    if(!opts.length)return fb();
+    const p=opts[Math.random()*opts.length|0];
+    return{name:p.name,photo:p.photo};
+  }catch(e){return fb()}
+}
 // Correct if the typed movie is the stored one, or any movie whose TMDB cast has all shown actors.
 async function judge(text,q){
   if(q.face){
@@ -58,12 +73,13 @@ const code4=()=>{const c='ABCDEFGHJKLMNPQRSTUVWXYZ';let s='';for(let i=0;i<4;i++
 const key=c=>'ttb:room:'+c;
 const FACE=m=>m==='blur'||m==='crop';
 const actorsIn=(yf,yt)=>{const seen=new Set(),out=[];for(const q of Q){if(+q.year<yf||+q.year>yt)continue;for(const n of (q.a||[]).slice(0,3)){if(!seen.has(n)){seen.add(n);out.push(n)}}}return out};
-const qOf=s=>FACE(s.mode)?{id:s.deck[s.i],title:s.deck[s.i],year:'',face:true}:Q.find(q=>q.id===s.deck[s.i]);
+const qOf=s=>FACE(s.mode)?{id:(s.cur||{}).name||'',title:(s.cur||{}).name||'',year:'',face:true}:Q.find(q=>q.id===s.deck[s.i]);
 function view(s,me){
   const q=s.phase==='lobby'?null:qOf(s);
   const left=s.buzzer!==null&&!s.done?Math.max(0,s.buzzAt+ANSWER_MS-Date.now()):0;
   return{v:s.v,mode:s.mode||'movie',code:s.code,phase:s.phase,players:s.players.map(p=>p.name),me,goal:s.goal,yf:s.yf,yt:s.yt,n:s.n,sc:s.sc,
     qid:q?q.id:null,i:s.i,buzzer:s.buzzer,tried:s.tried,done:s.done,over:s.over,ev:s.ev,left,oleft:(!s.done&&s.buzzer===null&&s.openAt)?Math.max(0,s.openAt+ANSWER_MS-Date.now()):0,
+    ph:(s.cur&&s.cur.photo)||'',el:s.run?(s.el||0)+Date.now()-s.run:(s.el||0),
     reveal:s.done&&q?{title:q.title,year:q.year}:null};
 }
 function lazy(s){ // answer timeout; also end the round if the other player never buzzes
@@ -72,14 +88,14 @@ function lazy(s){ // answer timeout; also end the round if the other player neve
   return false;
 }
 function wrong(s,i,text,timeout){
-  s.tried[i]=true;s.buzzer=null;s.openAt=Date.now();
+  s.tried[i]=true;s.buzzer=null;s.openAt=Date.now();s.run=Date.now();
   if(s.tried[0]&&s.tried[1]){s.done=true;s.ev={t:'none',who:i,text}}
   else s.ev={t:timeout?'timeout':'wrong',who:i,text};
 }
 async function withLock(code,fn){
   const lk='ttb:lock:'+code,tok=rid(8);
   for(let n=0;n<25;n++){
-    if(await r(['SET',lk,tok,'NX','PX',3000])==='OK'){
+    if(await r(['SET',lk,tok,'NX','PX',9000])==='OK'){
       try{return await fn()}finally{await r(['DEL',lk])}
     }
     await new Promise(z=>setTimeout(z,60));
@@ -100,7 +116,7 @@ module.exports=async(req,res)=>{
       let yf=parseInt(b.yf),yt=parseInt(b.yt);if(!(yf>=1900&&yf<=2100))yf=1900;if(!(yt>=1900&&yt<=2100))yt=2100;if(yf>yt){const t=yf;yf=yt;yt=t}
       if(!Q.some(q=>+q.year>=yf&&+q.year<=yt))return res.status(400).json({error:'No movies in that year range'});
       const mode=['blur','crop'].includes(b.mode)?b.mode:'movie';
-      const n=mode==='movie'?Q.filter(q=>+q.year>=yf&&+q.year<=yt).length:actorsIn(yf,yt).length;
+      const n=Q.filter(q=>+q.year>=yf&&+q.year<=yt).length;
       const s={v:1,mode,code,phase:'lobby',players:[{id:pid,name:name||'Player 1'}],goal,yf,yt,n,sc:[0,0],deck:[],i:0,buzzer:null,buzzAt:0,tried:[false,false],done:false,over:false,ev:null};
       await r(['SET',key(code),JSON.stringify(s),'EX',TTL]);
       return res.json({pid,state:view(s,0)});
@@ -150,14 +166,14 @@ module.exports=async(req,res)=>{
         if(a==='start'&&me!==0)return{status:403,error:'Only the host can start'};
         if(a==='start'&&s.phase!=='lobby')return{state:view(s,me)};
         if(a==='rematch'&&!s.over)return{state:view(s,me)};
-        s.openAt=0;s.phase='play';s.sc=[0,0];if(FACE(s.mode)){s.deck=shuffle(actorsIn(s.yf||1900,s.yt||2100));if(!s.deck.length)s.deck=shuffle(actorsIn(0,9999))}else{s.deck=shuffle(Q.filter(q=>+q.year>=(s.yf||1900)&&+q.year<=(s.yt||2100)).map(q=>q.id));if(!s.deck.length)s.deck=shuffle(Q.map(q=>q.id))}s.i=0;s.buzzer=null;s.tried=[false,false];s.done=false;s.over=false;s.ev=null;
+        s.openAt=0;s.phase='play';s.sc=[0,0];s.deck=shuffle(Q.filter(q=>+q.year>=(s.yf||1900)&&+q.year<=(s.yt||2100)).map(q=>q.id));if(!s.deck.length)s.deck=shuffle(Q.map(q=>q.id));s.i=0;if(FACE(s.mode))s.cur=await leadFor(Q.find(q=>q.id===s.deck[0]));s.el=0;s.run=Date.now();s.buzzer=null;s.tried=[false,false];s.done=false;s.over=false;s.ev=null;
       }else if(s.phase!=='play')return{status:409,error:'Game has not started'};
       else{
         lazy(s);
         if(a==='buzz'){
           if(s.done||s.buzzer!==null||s.tried[me])return{state:view(s,me),pid};
           if(b.i!==undefined&&b.i!==s.i)return{state:view(s,me),pid};
-          s.buzzer=me;s.buzzAt=Date.now();s.ev={t:'buzz',who:me};
+          s.el=(s.el||0)+(s.run?Date.now()-s.run:0);s.run=null;s.buzzer=me;s.buzzAt=Date.now();s.ev={t:'buzz',who:me};
         }else if(a==='answer'){
           if(s.buzzer!==me||s.done)return{state:view(s,me),pid};
           const q=qOf(s),text=String(b.text||'').slice(0,120);
@@ -168,7 +184,7 @@ module.exports=async(req,res)=>{
           }else wrong(s,me,text,false);
         }else if(a==='next'){
           if(!s.done||s.over||b.i!==s.i)return{state:view(s,me),pid};
-          s.openAt=0;s.i=(s.i+1)%s.deck.length;s.buzzer=null;s.tried=[false,false];s.done=false;s.ev=null;
+          s.openAt=0;s.i=(s.i+1)%s.deck.length;if(FACE(s.mode))s.cur=await leadFor(Q.find(q=>q.id===s.deck[s.i]));s.el=0;s.run=Date.now();s.buzzer=null;s.tried=[false,false];s.done=false;s.ev=null;
         }else return{status:400,error:'Unknown action'};
       }
       s.v++;
