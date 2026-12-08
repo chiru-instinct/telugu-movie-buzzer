@@ -166,7 +166,8 @@ module.exports=async(req,res)=>{
       let yf=parseInt(b.yf),yt=parseInt(b.yt);if(!(yf>=1900&&yf<=2100))yf=1900;if(!(yt>=1900&&yt<=2100))yt=2100;if(yf>yt){const t=yf;yf=yt;yt=t}
       if(!Q.some(q=>+q.year>=yf&&+q.year<=yt))return res.status(400).json({error:'No movies in that year range'});
       const mode=['blur','crop','jumble'].includes(b.mode)?b.mode:'movie';
-      const n=Q.filter(q=>+q.year>=yf&&+q.year<=yt).length;
+      let n=Q.filter(q=>+q.year>=yf&&+q.year<=yt).length;
+      if(mode==='jumble')n=(await jumbleDeck()).length;
       const s={v:1,mode,code,phase:'lobby',players:[{id:pid,name:name||'Player 1'}],goal,yf,yt,n,sc:[0,0],deck:[],i:0,buzzer:null,buzzAt:0,tried:[false,false],done:false,over:false,ev:null};
       await r(['SET',key(code),JSON.stringify(s),'EX',TTL]);
       return res.json({pid,state:view(s,0)});
