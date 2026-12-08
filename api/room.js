@@ -37,6 +37,7 @@ async function leadsFor(q){
 // Walk the deck from s.i until a popular lead turns up; sets s.i, returns the lead.
 async function popLead(s){
   s.used=s.used||[];
+  if(s.deck.length>1){const p0=s.i;let n;do{n=Math.random()*s.deck.length|0}while(n===p0);s.i=n} // random start every round
   let best=null;
   for(let pass=0;pass<2;pass++){
     for(let k=0;k<45&&k<s.deck.length;k+=3){
