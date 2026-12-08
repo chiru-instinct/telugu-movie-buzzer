@@ -55,8 +55,41 @@ async function popLead(s){
   }
   const q=Q.find(q=>q.id===s.deck[s.i]);return{name:((q&&q.a)||[])[0]||'Unknown',photo:''};
 }
+// Jumble mode: Telugu films rated above 50% on TMDB (vote_average >= 5/10, at least 10 votes). Cached per instance.
+let JD=null;
+async function jumbleDeck(){
+  if(JD&&Date.now()-JD.at<3600000)return JD.list;
+  const seen=new Map();
+  if(TMDB){
+    try{
+      for(let page=1;page<=8;page++){
+        const d=await tm('/discover/movie',{with_original_language:'te',sort_by:'popularity.desc','vote_average.gte':'5','vote_count.gte':'10',page:String(page)});
+        for(const m of d.results||[]){
+          const t=String(m.title||'').trim(),n=norm(t);
+          if(n.length<2||seen.has(n))continue;
+          seen.set(n,{id:n,title:t,year:(m.release_date||'').slice(0,4)});
+        }
+        if(page>=(d.total_pages||1))break;
+      }
+    }catch(e){}
+  }
+  let list=[...seen.values()];
+  if(list.length<20)list=Q.map(q=>({id:norm(q.title),title:q.title,year:q.year}));
+  JD={at:Date.now(),list};
+  return list;
+}
+// Scramble the title's letters into one block (words joined), never identical to the original.
+function jumbleOf(title){
+  const L=String(title||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  if(L.length<2)return L||String(title||'').toUpperCase();
+  let out=L;
+  for(let n=0;n<25&&out===L;n++)out=shuffle(L.split('')).join('');
+  return out;
+}
+function setJumble(s){const it=s.deck[s.i]||{};s.cur={title:it.title||'',year:it.year||'',jb:jumbleOf(it.title||'')};}
 // Correct if the typed movie is the stored one, or any movie whose TMDB cast has all shown actors.
 async function judge(text,q){
+  if(q.jumble){const a=norm(text).replace(/ /g,''),b=norm(q.title).replace(/ /g,'');return{ok:!!a&&a===b}}
   if(q.face){
     const a=norm(text),b=norm(q.title);if(!a)return{ok:false};
     if(a===b)return{ok:true};
@@ -90,13 +123,13 @@ const code4=()=>{const c='ABCDEFGHJKLMNPQRSTUVWXYZ';let s='';for(let i=0;i<4;i++
 const key=c=>'ttb:room:'+c;
 const FACE=m=>m==='blur'||m==='crop';
 const actorsIn=(yf,yt)=>{const seen=new Set(),out=[];for(const q of Q){if(+q.year<yf||+q.year>yt)continue;for(const n of (q.a||[]).slice(0,3)){if(!seen.has(n)){seen.add(n);out.push(n)}}}return out};
-const qOf=s=>FACE(s.mode)?{id:(s.cur||{}).name||'',title:(s.cur||{}).name||'',year:'',face:true}:Q.find(q=>q.id===s.deck[s.i]);
+const qOf=s=>FACE(s.mode)?{id:(s.cur||{}).name||'',title:(s.cur||{}).name||'',year:'',face:true}:s.mode==='jumble'?{id:(s.cur||{}).title||'',title:(s.cur||{}).title||'',year:(s.cur||{}).year||'',jumble:true}:Q.find(q=>q.id===s.deck[s.i]);
 function view(s,me){
   const q=s.phase==='lobby'?null:qOf(s);
   const left=s.buzzer!==null&&!s.done?Math.max(0,s.buzzAt+ANSWER_MS-Date.now()):0;
   return{v:s.v,mode:s.mode||'movie',code:s.code,phase:s.phase,players:s.players.map(p=>p.name),me,goal:s.goal,yf:s.yf,yt:s.yt,n:s.n,sc:s.sc,
     qid:q?q.id:null,i:s.i,buzzer:s.buzzer,tried:s.tried,done:s.done,over:s.over,ev:s.ev,left,oleft:(!s.done&&s.buzzer===null&&s.openAt)?Math.max(0,s.openAt+ANSWER_MS-Date.now()):0,
-    ph:(s.cur&&s.cur.photo)||'',el:s.run?(s.el||0)+Date.now()-s.run:(s.el||0),
+    ph:(s.cur&&s.cur.photo)||'',jb:s.mode==='jumble'?((s.cur&&s.cur.jb)||''):'',el:s.run?(s.el||0)+Date.now()-s.run:(s.el||0),
     reveal:s.done&&q?{title:q.title,year:q.year}:null};
 }
 function lazy(s){ // answer timeout; also end the round if the other player never buzzes
@@ -132,7 +165,7 @@ module.exports=async(req,res)=>{
       const goal=Math.min(20,Math.max(1,parseInt(b.goal)||5));
       let yf=parseInt(b.yf),yt=parseInt(b.yt);if(!(yf>=1900&&yf<=2100))yf=1900;if(!(yt>=1900&&yt<=2100))yt=2100;if(yf>yt){const t=yf;yf=yt;yt=t}
       if(!Q.some(q=>+q.year>=yf&&+q.year<=yt))return res.status(400).json({error:'No movies in that year range'});
-      const mode=['blur','crop'].includes(b.mode)?b.mode:'movie';
+      const mode=['blur','crop','jumble'].includes(b.mode)?b.mode:'movie';
       const n=Q.filter(q=>+q.year>=yf&&+q.year<=yt).length;
       const s={v:1,mode,code,phase:'lobby',players:[{id:pid,name:name||'Player 1'}],goal,yf,yt,n,sc:[0,0],deck:[],i:0,buzzer:null,buzzAt:0,tried:[false,false],done:false,over:false,ev:null};
       await r(['SET',key(code),JSON.stringify(s),'EX',TTL]);
@@ -183,7 +216,7 @@ module.exports=async(req,res)=>{
         if(a==='start'&&me!==0)return{status:403,error:'Only the host can start'};
         if(a==='start'&&s.phase!=='lobby')return{state:view(s,me)};
         if(a==='rematch'&&!s.over)return{state:view(s,me)};
-        s.openAt=0;s.phase='play';s.sc=[0,0];s.deck=shuffle(Q.filter(q=>+q.year>=(s.yf||1900)&&+q.year<=(s.yt||2100)).map(q=>q.id));if(!s.deck.length)s.deck=shuffle(Q.map(q=>q.id));s.i=0;s.used=[];if(FACE(s.mode))s.cur=await popLead(s);s.el=0;s.run=Date.now();s.buzzer=null;s.tried=[false,false];s.done=false;s.over=false;s.ev=null;
+        s.openAt=0;s.phase='play';s.sc=[0,0];if(s.mode==='jumble'){s.deck=shuffle(await jumbleDeck())}else{s.deck=shuffle(Q.filter(q=>+q.year>=(s.yf||1900)&&+q.year<=(s.yt||2100)).map(q=>q.id));if(!s.deck.length)s.deck=shuffle(Q.map(q=>q.id))}s.i=0;s.used=[];if(FACE(s.mode))s.cur=await popLead(s);else if(s.mode==='jumble'){setJumble(s);s.n=s.deck.length}s.el=0;s.run=Date.now();s.buzzer=null;s.tried=[false,false];s.done=false;s.over=false;s.ev=null;
       }else if(s.phase!=='play')return{status:409,error:'Game has not started'};
       else{
         lazy(s);
@@ -201,7 +234,7 @@ module.exports=async(req,res)=>{
           }else wrong(s,me,text,false);
         }else if(a==='next'){
           if(!s.done||s.over||b.i!==s.i)return{state:view(s,me),pid};
-          s.openAt=0;s.i=(s.i+1)%s.deck.length;if(FACE(s.mode))s.cur=await popLead(s);s.el=0;s.run=Date.now();s.buzzer=null;s.tried=[false,false];s.done=false;s.ev=null;
+          s.openAt=0;s.i=(s.i+1)%s.deck.length;if(FACE(s.mode))s.cur=await popLead(s);else if(s.mode==='jumble')setJumble(s);s.el=0;s.run=Date.now();s.buzzer=null;s.tried=[false,false];s.done=false;s.ev=null;
         }else return{status:400,error:'Unknown action'};
       }
       s.v++;
