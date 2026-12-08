@@ -5,12 +5,16 @@ const $=s=>document.querySelector(s),app=$('#app');
 const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
 const norm=s=>(s||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const YMIN=1950,YMAX=2026;
-const NT=new Map(); // normalized -> display title
+const NT=new Map();
+const IMGF='https://image.tmdb.org/t/p/h632';
+let MODE='movie',ACT={},ACTN=[];
+const MODES={movie:{ic:'🎬',name:'Guess the Movie',d:'4 actors, name the film'},blur:{ic:'🌫️',name:'Blurred Face',d:'Photo clears slowly, name the star'},crop:{ic:'🔍',name:'Cropped Face',d:'Zoomed-in piece widens, name the star'}};
+const isFace=m=>m==='blur'||m==='crop'; // normalized -> display title
 async function init(){
   Q=window.QUESTIONS;
   TITLES=window.TITLES||[];
   for(const{t,y}of TITLES){const n=norm(t);if(!NT.has(n))NT.set(n,{t,y})}
-  for(const q of Q)QM[q.id]=q;
+  for(const q of Q){QM[q.id]=q;for(const a of q.actors)if(a.photo&&!ACT[a.name]){ACT[a.name]=a.photo;ACTN.push(a.name)}}
 
   const path=location.pathname.replace(/\/+$/,'').toLowerCase();
   const pm=path.match(/^\/r\/([a-z]{4})$/);
@@ -21,6 +25,7 @@ async function init(){
 }
 function suggest(q){
   const n=norm(q);if(!n)return[];
+  if(S&&isFace(S.mode)){const pre=[],sub=[];for(const t of ACTN){const m=norm(t);if(m.startsWith(n)||m.split(' ').some(w=>w.startsWith(n)))pre.push({t,y:''});else if(m.includes(n))sub.push({t,y:''});}return[...pre,...sub].slice(0,8)}
   const pre=[],sub=[];
   for(const{t,y}of TITLES){
     const m=norm(t);
@@ -43,7 +48,8 @@ function goHome(){stop();S=null;ME=null;localStorage.removeItem('ttb');history.p
 addEventListener('popstate',()=>{if(/^\/(home|new)\/?$/i.test(location.pathname)){stop();S=null;ME=null;localStorage.removeItem('ttb');home('')}});
 function home(prefill){
   stop();S=null;ME=null;localStorage.removeItem('ttb');
-  app.innerHTML=`<p class="msg">Online for 2 players. Each of you plays on your own phone. 4 actors appear, first to buzz types the movie they all acted in.</p>
+  app.innerHTML=`<div class="gg">${Object.keys(MODES).map(k=>`<button class="gt ${k===MODE?'sel':''}" data-m="${k}"><span>${MODES[k].ic}</span><b>${MODES[k].name}</b><small>${MODES[k].d}</small></button>`).join('')}</div>
+  <p class="msg">Online for 2 players, realtime. Each of you plays on your own phone. First to buzz types the answer.</p>
   <label>Your name</label><input id="nm" maxlength="20" placeholder="Your name" value="${esc(localStorage.getItem('ttbname')||'')}">
   <div class="card"><label>First to (points)</label><input id="goal" type="number" value="5" min="1" max="20">
   <label>Movie years (from - to)</label><div style="display:flex;gap:8px"><input id="yf" type="number" value="${YMIN}" min="${YMIN}" max="${YMAX}"><input id="yt" type="number" value="${YMAX}" min="${YMIN}" max="${YMAX}"></div>
@@ -54,8 +60,9 @@ function home(prefill){
   <p class="msg err" id="err"></p>
   <p class="small">${Q.length} Telugu movies, ${TITLES.length} titles in suggestions. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
   const nm=()=>{const v=$('#nm').value.trim();localStorage.setItem('ttbname',v);return v};
-  $('#cr').onclick=async()=>{const j=await api({action:'create',name:nm()||'Player 1',goal:$('#goal').value,yf:$('#yf').value,yt:$('#yt').value});if(j.error)return $('#err').textContent=j.error;ME={code:j.state.code,pid:j.pid};save();history.pushState(null,'','/r/'+ME.code);start()};
+  $('#cr').onclick=async()=>{const j=await api({action:'create',mode:MODE,name:nm()||'Player 1',goal:$('#goal').value,yf:$('#yf').value,yt:$('#yt').value});if(j.error)return $('#err').textContent=j.error;ME={code:j.state.code,pid:j.pid};save();history.pushState(null,'','/r/'+ME.code);start()};
   $('#jn').onclick=async()=>{const j=await api({action:'join',code:$('#cd').value,name:nm()||'Player 2'});if(j.error)return $('#err').textContent=j.error;ME={code:j.state.code,pid:j.pid};save();history.pushState(null,'','/r/'+ME.code);start()};
+  document.querySelectorAll('.gt').forEach(b=>b.onclick=()=>{MODE=b.dataset.m;document.querySelectorAll('.gt').forEach(x=>x.classList.toggle('sel',x===b))});
   if(prefill)$('#nm').focus();
 }
 const save=()=>localStorage.setItem('ttb',JSON.stringify(ME));
@@ -104,24 +111,29 @@ function evText(){
   const w=S.players[e.who],you=e.who===S.me;
   const who=you?'You':w;
   switch(e.t){
-    case'buzz':return you?'You buzzed! Type the movie name.':`${w} buzzed first and is answering…`;
+    case'buzz':return you?`You buzzed! Type the ${isFace(S.mode)?'name':'movie name'}.`:`${w} buzzed first and is answering…`;
     case'wrong':return `❌ ${who}: "${esc(e.text)}" is wrong. ${you?S.players[1-S.me]+' can':'You can'} buzz now!`;
     case'timeout':return `⏱️ ${who} ran out of time. ${you?S.players[1-S.me]+' can':'You can'} buzz now!`;
-    case'right':return `✅ ${you?'You are':w+' is'} right: ${esc(S.reveal.title)} (${S.reveal.year})`;
-    case'win':return `🏆 ${you?'YOU WIN':w+' WINS'}! It was ${esc(S.reveal.title)} (${S.reveal.year})`;
-    case'none':return `Nobody got it. It was ${esc(S.reveal.title)} (${S.reveal.year})`;
+    case'right':return `✅ ${you?'You are':w+' is'} right: ${esc(S.reveal.title)} ${S.reveal.year?`(${S.reveal.year})`:''}`;
+    case'win':return `🏆 ${you?'YOU WIN':w+' WINS'}! It was ${esc(S.reveal.title)} ${S.reveal.year?`(${S.reveal.year})`:''}`;
+    case'none':return `Nobody got it. It was ${esc(S.reveal.title)} ${S.reveal.year?`(${S.reveal.year})`:''}`;
   }
   return '';
 }
 function scoreHtml(){
   return `<div class="score">${[0,1].map(i=>`<div class="p ${S.buzzer===i?'on':''} ${S.tried[i]&&!S.done?'lock':''}">${esc(S.players[i]||'Waiting…')}${i===S.me?' (you)':''}<b>${S.sc[i]}/${S.goal}</b></div>`).join('')}</div>`;
 }
+function faceHtml(){
+  const ph=ACT[S.qid]||'';const el=S.done?'':(S.mode==='blur'?'fb':'fc');
+  const d=el?`style="animation-delay:-${((Date.now()-BLT0)/1000).toFixed(2)}s"`:'';
+  return `<div class="face"><img class="${el}" ${d} src="${IMGF}${ph}" alt="">${S.done?`<span>${esc(S.reveal?S.reveal.title:'')}</span>`:''}</div>`;
+}
 function render(){
   if(!S)return;
   if(S.phase==='lobby'){
     const two=S.players.length>=2;
     app.innerHTML=`<p class="msg">Room code</p><div class="code">${S.code}</div>
-    <p class="small">Movies from ${S.yf>1900?S.yf:YMIN} to ${S.yt<2100?S.yt:YMAX}: ${S.n} movies</p>
+    <p class="small">${MODES[S.mode||'movie'].ic} ${MODES[S.mode||'movie'].name}${isFace(S.mode)?'':` · Movies from ${S.yf>1900?S.yf:YMIN} to ${S.yt<2100?S.yt:YMAX}`}: ${S.n} ${isFace(S.mode)?'faces':'movies'}</p>
     <p class="msg">${two?`${esc(S.players[1])} joined!`:'Share this link or code with your friend. Waiting for them to join…'}</p>
     <button class="big" id="sh">Share invite link</button>
     <p class="small" id="lk">${esc(link())}</p>
@@ -133,15 +145,15 @@ function render(){
     $('#lv').onclick=goHome;
     return;
   }
-  const q=QM[S.qid];
+  const q=isFace(S.mode)?null:QM[S.qid];
   if(BLK!==S.qid+'/'+S.i){BLK=S.qid+'/'+S.i;BLT0=Date.now()}
   const msg=evText();
   const mine=S.buzzer===S.me&&!S.done;
   app.innerHTML=`${scoreHtml()}
-  <div class="photos">${q.actors.map((a,i)=>`<div style="background-image:url(${IMG}${a.photo})">${i===0&&!S.done?`<i class="bl" style="animation-delay:-${((Date.now()-BLT0)/1000).toFixed(2)}s"></i>`:''}${S.done?`<span>${esc(a.name)}</span>`:''}</div>`).join('')}</div>
+  ${isFace(S.mode)?faceHtml():'<div class="photos">'}${(q?q.actors:[]).map((a,i)=>`<div style="background-image:url(${IMG}${a.photo})">${i===0&&!S.done?`<i class="bl" style="animation-delay:-${((Date.now()-BLT0)/1000).toFixed(2)}s"></i>`:''}${S.done?`<span>${esc(a.name)}</span>`:''}</div>`).join('')}${isFace(S.mode)?'':'</div>'}
   <div class="msg" id="msg">${msg}</div><div class="msg small" id="cdn"></div>
   ${S.buzzer===null&&!S.done?`<div class="buzz"><button id="bz" ${S.tried[S.me]?'disabled':''}>${S.tried[S.me]?'Locked this round':'BUZZ!'}</button></div>`:''}
-  ${mine?`<div class="ans"><input id="ain" placeholder="Type the movie name…" autocomplete="off" autocapitalize="words" enterkeyhint="go"><ul class="sugg" id="sug" hidden></ul><button class="go" id="sub">Answer</button></div>`:''}
+  ${mine?`<div class="ans"><input id="ain" placeholder="${isFace(S.mode)?'Type the actor name…':'Type the movie name…'}" autocomplete="off" autocapitalize="words" enterkeyhint="go"><ul class="sugg" id="sug" hidden></ul><button class="go" id="sub">Answer</button></div>`:''}
   ${S.done&&!S.over?`<button class="big" id="nx">Next</button>`:''}
   ${S.over?`<button class="big" id="rm">Play again</button>`:''}
   <p class="msg err" id="err"></p><p class="small">Room ${S.code}</p><button class="link" id="hm">Leave game / Home</button>`;
