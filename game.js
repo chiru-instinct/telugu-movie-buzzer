@@ -1,5 +1,5 @@
 const IMG='https://image.tmdb.org/t/p/w185';
-let RTOK=false;
+let RTOK=false,FV=-1,FT0=0;
 let Q=[],TITLES=[],S=null,QM={},ME=null,POLL=null,LASTV=-1,CD=null;
 const $=s=>document.querySelector(s),app=$('#app');
 const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
@@ -124,12 +124,14 @@ function scoreHtml(){
   return `<div class="score">${[0,1].map(i=>`<div class="p ${S.buzzer===i?'on':''} ${S.tried[i]&&!S.done?'lock':''}">${esc(S.players[i]||'Waiting…')}${i===S.me?' (you)':''}<b>${S.sc[i]}/${S.goal}</b></div>`).join('')}</div>`;
 }
 function faceHtml(){
-  const ph=ACT[S.qid]||'';const el=S.done?'':(S.mode==='blur'?'fb':'fc');
-  const d=el?`style="animation-delay:-${((Date.now()-BLT0)/1000).toFixed(2)}s"`:'';
+  const ph=S.ph||ACT[S.qid]||'';const el=S.done?'':(S.mode==='blur'?'fb':'fc');
+  const fz=S.buzzer!==null&&S.buzzer!==undefined;const e=((S.el||0)+(fz?0:Date.now()-FT0))/1000;
+  const d=el?`style="animation-delay:-${e.toFixed(2)}s;${fz?'animation-play-state:paused':''}"`:'';
   return `<div class="face"><img class="${el}" ${d} src="${IMGF}${ph}" alt="">${S.done?`<span>${esc(S.reveal?S.reveal.title:'')}</span>`:''}</div>`;
 }
 function render(){
   if(!S)return;
+  if(FV!==S.v){FV=S.v;FT0=Date.now()}
   if(S.phase==='lobby'){
     const two=S.players.length>=2;
     app.innerHTML=`<p class="msg">Room code</p><div class="code">${S.code}</div>
