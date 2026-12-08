@@ -190,3 +190,27 @@ function confetti(){const c=$('#c'),x=c.getContext('2d');c.width=innerWidth;c.he
   const P=Array.from({length:160},()=>({x:Math.random()*c.width,y:-Math.random()*c.height,v:2+Math.random()*4,r:3+Math.random()*5,h:Math.random()*360}));
   let f=0;(function t(){x.clearRect(0,0,c.width,c.height);P.forEach(p=>{p.y+=p.v;x.fillStyle=`hsl(${p.h},90%,60%)`;x.fillRect(p.x,p.y,p.r,p.r*1.6)});if(f++<260)requestAnimationFrame(t);else x.clearRect(0,0,c.width,c.height)})()}
 init();
+
+/* Sound effects (WebAudio, no files) */
+let AC=null,SFXV=-1,SFXROOM='',LOCALBUZZ=0;
+function ac(){try{if(!AC)AC=new(window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume()}catch(e){}return AC}
+function tone(f,t0,d,type,vol,f2){const a=ac();if(!a)return;const o=a.createOscillator(),g=a.createGain(),t=a.currentTime+t0;o.type=type;o.frequency.setValueAtTime(f,t);if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+d);g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+0.015);g.gain.exponentialRampToValueAtTime(0.0001,t+d);o.connect(g);g.connect(a.destination);o.start(t);o.stop(t+d+0.02)}
+function sfx(k){
+  if(k==='buzz'){tone(880,0,0.18,'square',0.25,440);tone(660,0.05,0.22,'sawtooth',0.15,330)}
+  else if(k==='right'){[523,659,784,1047].forEach((f,i)=>tone(f,i*0.1,0.22,'triangle',0.3))}
+  else if(k==='wrong'){tone(220,0,0.3,'sawtooth',0.3,110);tone(165,0.28,0.4,'sawtooth',0.3,70)}
+  else if(k==='timeout'){tone(300,0,0.25,'square',0.2,150)}
+}
+document.addEventListener('pointerdown',ac,{once:true});
+document.addEventListener('pointerdown',e=>{if(e.target&&e.target.id==='bz'&&!e.target.disabled){LOCALBUZZ=Date.now();sfx('buzz')}},true);
+const _render0=render;
+render=function(){
+  _render0();
+  if(!S)return;
+  if(S.code!==SFXROOM){SFXROOM=S.code;SFXV=S.v;return}
+  if(S.v===SFXV)return;
+  SFXV=S.v;
+  const e=S.ev;if(!e||S.phase!=='play'&&!S.done)return;
+  if(e.t==='buzz'){if(Date.now()-LOCALBUZZ>3000)sfx('buzz')}
+  else if(e.t==='right'||e.t==='wrong'||e.t==='timeout')sfx(e.t);
+};
