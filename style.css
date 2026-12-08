@@ -44,3 +44,5 @@ label{font-size:.85rem;opacity:.8}
 .face img.fc{transform-origin:50% 24%;animation:fcr 20s linear forwards}
 @keyframes fbl{from{filter:blur(26px)}to{filter:blur(0)}}
 @keyframes fcr{from{transform:scale(6)}to{transform:scale(1)}}
+
+.jum{margin:16px auto;padding:18px 14px;background:#2a3d5c;border-radius:12px;text-align:center;font-size:1.6rem;font-weight:800;letter-spacing:3px;overflow-wrap:anywhere;line-height:2.1}
