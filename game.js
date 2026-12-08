@@ -8,7 +8,7 @@ const YMIN=1950,YMAX=2026;
 const NT=new Map();
 const IMGF='https://image.tmdb.org/t/p/h632';
 let MODE='movie',ACT={},ACTN=[];
-const MODES={movie:{ic:'🎬',name:'Guess the Movie',d:'4 actors, name the film'},blur:{ic:'🌫️',name:'Blurred Face',d:'Photo clears slowly, name the star'},crop:{ic:'🔍',name:'Cropped Face',d:'Zoomed-in piece widens, name the star'}};
+const MODES={movie:{ic:'🎬',name:'Guess the Movie',d:'4 actors, name the film'},blur:{ic:'🌫️',name:'Blurred Face',d:'Photo clears slowly, name the star'}};
 const isFace=m=>m==='blur'||m==='crop'; // normalized -> display title
 async function init(){
   Q=window.QUESTIONS;
@@ -20,6 +20,8 @@ async function init(){
   const pm=path.match(/^\/r\/([a-z]{4})$/);
   const h=(pm?pm[1]:(location.hash||'')).replace(/[^A-Za-z]/g,'').toUpperCase();
   const sv=JSON.parse(localStorage.getItem('ttb')||'null');
+  const nm_=path.match(/^\/new\/(movie|blur)$/);
+  if(nm_){home('',nm_[1]);return}
   if(path==='/home'||path==='/new'){home('');return}
   if(sv&&(!h||h===sv.code)){ME=sv;start()}else home(h);
 }
@@ -45,24 +47,33 @@ async function api(body){
   }catch(e){return{error:'No connection'}}
 }
 function goHome(){stop();S=null;ME=null;localStorage.removeItem('ttb');history.pushState(null,'','/home');home('')}
-addEventListener('popstate',()=>{if(/^\/(home|new)\/?$/i.test(location.pathname)){stop();S=null;ME=null;localStorage.removeItem('ttb');home('')}});
-function home(prefill){
+addEventListener('popstate',()=>{const p=location.pathname.replace(/\/+$/,'').toLowerCase(),m=p.match(/^\/new\/(movie|blur)$/);if(m||p==='/home'||p==='/new'){stop();S=null;ME=null;localStorage.removeItem('ttb');home('',m?m[1]:null)}});
+function home(prefill,mode){
   stop();S=null;ME=null;localStorage.removeItem('ttb');
-  app.innerHTML=`<div class="gg">${Object.keys(MODES).map(k=>`<button class="gt ${k===MODE?'sel':''}" data-m="${k}"><span>${MODES[k].ic}</span><b>${MODES[k].name}</b><small>${MODES[k].d}</small></button>`).join('')}</div>
-  <p class="msg">Online for 2 players, realtime. Each of you plays on your own phone. First to buzz types the answer.</p>
-  <label>Your name</label><input id="nm" maxlength="20" placeholder="Your name" value="${esc(localStorage.getItem('ttbname')||'')}">
+  if(mode&&!MODES[mode])mode=null;
+  if(mode)MODE=mode;
+  const join=`<div class="card"><label>Room code</label>`;
+  const top=mode?`<p class="msg"><a href="/home" id="bk" style="color:inherit">&larr; All games</a></p>
+  <div class="gg"><button class="gt sel" disabled><span>${MODES[mode].ic}</span><b>${MODES[mode].name}</b><small>${MODES[mode].d}</small></button></div>`
+  :`<div class="gg">${Object.keys(MODES).map(k=>`<button class="gt" data-m="${k}"><span>${MODES[k].ic}</span><b>${MODES[k].name}</b><small>${MODES[k].d}</small></button>`).join('')}</div>
+  <p class="msg">Pick a game to create a room.</p>`;
+  const create=mode?`<label>Your name</label><input id="nm" maxlength="20" placeholder="Your name" value="${esc(localStorage.getItem('ttbname')||'')}">
   <div class="card"><label>First to (points)</label><input id="goal" type="number" value="5" min="1" max="20">
-  <label>Movie years (from - to)</label><div style="display:flex;gap:8px"><input id="yf" type="number" value="${YMIN}" min="${YMIN}" max="${YMAX}"><input id="yt" type="number" value="${YMAX}" min="${YMIN}" max="${YMAX}"></div>
-
-  <button class="big" id="cr">Create room</button></div>
+  ${mode==='movie'?`<label>Movie years (from - to)</label><div style="display:flex;gap:8px"><input id="yf" type="number" value="${YMIN}" min="${YMIN}" max="${YMAX}"><input id="yt" type="number" value="${YMAX}" min="${YMIN}" max="${YMAX}"></div>`:''}
+  <button class="big" id="cr">Create room</button></div>`
+  :`<label>Your name</label><input id="nm" maxlength="20" placeholder="Your name" value="${esc(localStorage.getItem('ttbname')||'')}">`;
+  app.innerHTML=top+`
+  <p class="msg">Online for 2 players, realtime. Each of you plays on your own phone. First to buzz types the answer.</p>
+  `+create+`
   <div class="card"><label>Room code</label><input id="cd" maxlength="4" placeholder="ABCD" value="${esc(prefill||'')}" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:6px;text-align:center">
   <button class="big alt" id="jn">Join room</button></div>
   <p class="msg err" id="err"></p>
   <p class="small">${Q.length} Telugu movies, ${TITLES.length} titles in suggestions. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
   const nm=()=>{const v=$('#nm').value.trim();localStorage.setItem('ttbname',v);return v};
-  $('#cr').onclick=async()=>{const j=await api({action:'create',mode:MODE,name:nm()||'Player 1',goal:$('#goal').value,yf:$('#yf').value,yt:$('#yt').value});if(j.error)return $('#err').textContent=j.error;ME={code:j.state.code,pid:j.pid};save();history.pushState(null,'','/r/'+ME.code);start()};
+  if($('#cr'))$('#cr').onclick=async()=>{const j=await api({action:'create',mode:MODE,name:nm()||'Player 1',goal:$('#goal').value,yf:$('#yf')?$('#yf').value:YMIN,yt:$('#yt')?$('#yt').value:YMAX});if(j.error)return $('#err').textContent=j.error;ME={code:j.state.code,pid:j.pid};save();history.pushState(null,'','/r/'+ME.code);start()};
   $('#jn').onclick=async()=>{const j=await api({action:'join',code:$('#cd').value,name:nm()||'Player 2'});if(j.error)return $('#err').textContent=j.error;ME={code:j.state.code,pid:j.pid};save();history.pushState(null,'','/r/'+ME.code);start()};
-  document.querySelectorAll('.gt').forEach(b=>b.onclick=()=>{MODE=b.dataset.m;document.querySelectorAll('.gt').forEach(x=>x.classList.toggle('sel',x===b))});
+  document.querySelectorAll('.gt[data-m]').forEach(b=>b.onclick=()=>{history.pushState(null,'','/new/'+b.dataset.m);home('',b.dataset.m)});
+  if($('#bk'))$('#bk').onclick=e=>{e.preventDefault();history.pushState(null,'','/home');home('')};
   if(prefill)$('#nm').focus();
 }
 const save=()=>localStorage.setItem('ttb',JSON.stringify(ME));
@@ -135,7 +146,7 @@ function render(){
   if(S.phase==='lobby'){
     const two=S.players.length>=2;
     app.innerHTML=`<p class="msg">Room code</p><div class="code">${S.code}</div>
-    <p class="small">${MODES[S.mode||'movie'].ic} ${MODES[S.mode||'movie'].name}${isFace(S.mode)?'':` · Movies from ${S.yf>1900?S.yf:YMIN} to ${S.yt<2100?S.yt:YMAX}`}: ${S.n} ${isFace(S.mode)?'faces':'movies'}</p>
+    <p class="small">${(MODES[S.mode]||MODES.blur).ic} ${(MODES[S.mode]||MODES.blur).name}${isFace(S.mode)?'':` · Movies from ${S.yf>1900?S.yf:YMIN} to ${S.yt<2100?S.yt:YMAX}`}: ${S.n} ${isFace(S.mode)?'faces':'movies'}</p>
     <p class="msg">${two?`${esc(S.players[1])} joined!`:'Share this link or code with your friend. Waiting for them to join…'}</p>
     <button class="big" id="sh">Share invite link</button>
     <p class="small" id="lk">${esc(link())}</p>
