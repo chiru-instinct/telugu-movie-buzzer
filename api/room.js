@@ -36,17 +36,22 @@ async function leadsFor(q){
 }
 // Walk the deck from s.i until a popular lead turns up; sets s.i, returns the lead.
 async function popLead(s){
-  let best=null,bi=s.i;
-  for(let k=0;k<12;k+=3){
-    const idx=[0,1,2].map(j=>(s.i+k+j)%s.deck.length);
-    const res=await Promise.all(idx.map(i=>leadsFor(Q.find(q=>q.id===s.deck[i]))));
-    for(let j=0;j<3;j++){
-      const ok=res[j].filter(p=>p.pop>=POP_MIN);
-      if(ok.length){const p=ok[Math.random()*ok.length|0];s.i=idx[j];return{name:p.name,photo:p.photo}}
-      for(const p of res[j])if(!best||p.pop>best.p.pop){best={p,i:idx[j]}}
+  s.used=s.used||[];
+  let best=null;
+  for(let pass=0;pass<2;pass++){
+    for(let k=0;k<45&&k<s.deck.length;k+=3){
+      const idx=[0,1,2].map(j=>(s.i+k+j)%s.deck.length);
+      const res=await Promise.all(idx.map(i=>leadsFor(Q.find(q=>q.id===s.deck[i]))));
+      for(let j=0;j<3;j++){
+        const ok=res[j].filter(p=>!s.used.includes(p.name));
+        const pp=ok.filter(p=>p.pop>=POP_MIN);
+        if(pp.length){const p=pp[Math.random()*pp.length|0];s.i=idx[j];s.used.push(p.name);return{name:p.name,photo:p.photo}}
+        for(const p of ok)if(!best||p.pop>best.p.pop){best={p,i:idx[j]}}
+      }
     }
+    if(best){s.i=best.i;s.used.push(best.p.name);return{name:best.p.name,photo:best.p.photo}}
+    s.used=[]; // everyone used: start over
   }
-  if(best){s.i=best.i;return{name:best.p.name,photo:best.p.photo}}
   const q=Q.find(q=>q.id===s.deck[s.i]);return{name:((q&&q.a)||[])[0]||'Unknown',photo:''};
 }
 // Correct if the typed movie is the stored one, or any movie whose TMDB cast has all shown actors.
@@ -177,7 +182,7 @@ module.exports=async(req,res)=>{
         if(a==='start'&&me!==0)return{status:403,error:'Only the host can start'};
         if(a==='start'&&s.phase!=='lobby')return{state:view(s,me)};
         if(a==='rematch'&&!s.over)return{state:view(s,me)};
-        s.openAt=0;s.phase='play';s.sc=[0,0];s.deck=shuffle(Q.filter(q=>+q.year>=(s.yf||1900)&&+q.year<=(s.yt||2100)).map(q=>q.id));if(!s.deck.length)s.deck=shuffle(Q.map(q=>q.id));s.i=0;if(FACE(s.mode))s.cur=await popLead(s);s.el=0;s.run=Date.now();s.buzzer=null;s.tried=[false,false];s.done=false;s.over=false;s.ev=null;
+        s.openAt=0;s.phase='play';s.sc=[0,0];s.deck=shuffle(Q.filter(q=>+q.year>=(s.yf||1900)&&+q.year<=(s.yt||2100)).map(q=>q.id));if(!s.deck.length)s.deck=shuffle(Q.map(q=>q.id));s.i=0;s.used=[];if(FACE(s.mode))s.cur=await popLead(s);s.el=0;s.run=Date.now();s.buzzer=null;s.tried=[false,false];s.done=false;s.over=false;s.ev=null;
       }else if(s.phase!=='play')return{status:409,error:'Game has not started'};
       else{
         lazy(s);
