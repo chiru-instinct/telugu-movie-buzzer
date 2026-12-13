@@ -13,6 +13,15 @@ function tap(sel,fn){
 const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
 const norm=s=>(s||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const YMIN=1950,YMAX=2026;
+const ENGLISH_RECENT='ttb-english-recent-v1';
+function recentEnglish(){
+  try{const ids=JSON.parse(localStorage.getItem(ENGLISH_RECENT)||'[]');return Array.isArray(ids)?ids.filter(x=>typeof x==='string'&&/^[a-f0-9]{16}$/.test(x)).slice(-24):[]}catch{return[]}
+}
+function rememberEnglish(id){
+  if(typeof id!=='string'||!/^[a-f0-9]{16}$/.test(id))return;
+  const ids=recentEnglish();if(ids.at(-1)===id)return;
+  try{localStorage.setItem(ENGLISH_RECENT,JSON.stringify([...ids.filter(x=>x!==id),id].slice(-24)))}catch{}
+}
 const NT=new Map();
 const IMGF='https://image.tmdb.org/t/p/h632';
 let MODE='movie',ACT={},ACTN=[];
@@ -71,7 +80,7 @@ function home(prefill,mode){
   <p class="msg">Pick a game to create a room.</p>`;
   const create=mode?`<label>Your name</label><input id="nm" maxlength="20" placeholder="Your name" value="${esc(localStorage.getItem('ttbname')||'')}">
   <div class="card"><label>First to (points)</label><input id="goal" type="number" value="5" min="1" max="20">
-  ${mode==='movie'||mode==='english'?`<label>${mode==='english'?'Title years (from - to)':'Movie years (from - to)'}</label><div style="display:flex;gap:8px"><input id="yf" type="number" value="${YMIN}" min="${YMIN}" max="${YMAX}"><input id="yt" type="number" value="${YMAX}" min="${YMIN}" max="${YMAX}"></div><p class="small" style="margin:6px 0 0">${mode==='english'?'Titles in the deck run 1951 to 2023. Only films released in the range you pick are served.':'Movies from the pool, in the range you pick.'}</p>`:''}
+  ${mode==='movie'||mode==='english'?`<label>${mode==='english'?'Title years (from - to)':'Movie years (from - to)'}</label><div style="display:flex;gap:8px"><input id="yf" type="number" value="${YMIN}" min="${YMIN}" max="${YMAX}"><input id="yt" type="number" value="${YMAX}" min="${YMIN}" max="${YMAX}"></div><p class="small" style="margin:6px 0 0">${mode==='english'?'Only films released in your range appear. Play again uses clues that are new to this room.':'Movies from the pool, in the range you pick.'}</p>`:''}
   <button class="big" id="cr">Create room</button></div>`
   :`<label>Your name</label><input id="nm" maxlength="20" placeholder="Your name" value="${esc(localStorage.getItem('ttbname')||'')}">`;
   app.innerHTML=top+`
@@ -90,7 +99,7 @@ function home(prefill,mode){
     if(j.error){pending=false;jn.disabled=false;if(cr)cr.disabled=false;$('#err').textContent=j.error;return}
     ME={code:j.state.code,pid:j.pid};save();history.pushState(null,'','/r/'+ME.code);start();
   }
-  if(cr)cr.onclick=()=>enter({action:'create',multiplayer:true,buzzWindows:true,mode:MODE,name:nm()||'Player 1',goal:$('#goal').value,yf:$('#yf')?$('#yf').value:YMIN,yt:$('#yt')?$('#yt').value:YMAX});
+  if(cr)cr.onclick=()=>enter({action:'create',multiplayer:true,buzzWindows:true,mode:MODE,englishRecent:MODE==='english'?recentEnglish():undefined,name:nm()||'Player 1',goal:$('#goal').value,yf:$('#yf')?$('#yf').value:YMIN,yt:$('#yt')?$('#yt').value:YMAX});
   jn.onclick=()=>enter({action:'join',code:$('#cd').value,name:nm()});
   document.querySelectorAll('.gt[data-m]').forEach(b=>b.onclick=()=>{history.pushState(null,'','/new/'+b.dataset.m);home('',b.dataset.m)});
   if($('#bk'))$('#bk').onclick=e=>{e.preventDefault();history.pushState(null,'','/home');home('')};
@@ -211,6 +220,8 @@ function render(){
     return;
   }
   const q=(isFace(S.mode)||S.mode==='jumble'||S.mode==='english')?null:QM[S.qid];
+  if(S.mode==='english')rememberEnglish(S.qid);
+  const doneWithEnglish=S.mode==='english'&&S.over&&S.englishRemaining===0;
   const msg=evText();
   const mine=S.buzzer===S.me&&!S.done;
   const fz=S.buzzer!==null;
@@ -221,7 +232,7 @@ function render(){
   ${S.buzzer===null&&!S.done?`<div class="buzz"><button id="bz" ${S.tried[S.me]?'disabled':''}>${S.tried[S.me]?'Locked this round':'BUZZ!'}</button></div>`:''}
   ${mine?`<div class="ans"><input id="ain" placeholder="${isFace(S.mode)?'Type the actor name…':'Type the movie name…'}" autocomplete="off" autocapitalize="words" enterkeyhint="go"><ul class="sugg" id="sug" hidden></ul><button class="go" id="sub">Answer</button></div>`:''}
   ${S.done&&!S.over?`<button class="big" id="nx">Next</button>`:''}
-  ${S.over?`<button class="big" id="rm">Play again</button>`:''}
+  ${S.over?(doneWithEnglish?`<p class="small">All clues in this range have been shown. Create a new room or choose a wider year range.</p>`:`<button class="big" id="rm">Play again</button>`):''}
   <p class="msg err" id="err"></p><p class="small">Room ${S.code}</p><button class="link" id="hm">Leave game / Home</button>`;
   $('#hm').onclick=goHome;
   tap('#bz',()=>{
