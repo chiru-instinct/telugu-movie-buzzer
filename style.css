@@ -50,3 +50,24 @@ label{font-size:.85rem;opacity:.8}
 @keyframes fcr{from{transform:scale(6)}to{transform:scale(1)}}
 
 .jum{margin:16px auto;padding:18px 14px;background:#2a3d5c;border-radius:12px;text-align:center;font-size:1.6rem;font-weight:800;letter-spacing:3px;overflow-wrap:anywhere;line-height:2.1}
+
+/* Stopwatch Guess: a hidden timer. The dial never shows a number. */
+.dial{position:relative;width:min(200px,58vw);aspect-ratio:1;margin:16px auto 6px;border-radius:50%;background:radial-gradient(circle at 50% 42%,#2a3d5c,#131f33 72%);border:6px solid #3b5bdb;box-shadow:inset 0 0 0 6px #0d1626,0 10px 26px #0007}
+.dial i{position:absolute;left:50%;top:50%;width:4px;height:33%;margin-left:-2px;margin-top:-33%;background:linear-gradient(#ffd84d,#f08c00);border-radius:3px;transform-origin:50% 100%}
+.dial b{position:absolute;left:50%;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#ffd84d;box-shadow:0 0 0 3px #131f33}
+.dial.go i{animation:spin 1.15s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.guess{background:#2a3d5c;border-radius:14px;padding:14px;margin:10px 0}
+.gval{font-size:3rem;font-weight:800;text-align:center;font-variant-numeric:tabular-nums;margin:2px 0 12px;color:#ffd84d}
+.grow{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+.gb{background:#3b5bdb;padding:16px 4px;font-size:1.05rem;font-weight:700}
+.guess .go{width:100%;padding:14px;background:#2f9e44;font-weight:700}
+.swres{background:#2a3d5c;border-radius:14px;padding:14px;margin:10px 0}
+.swbig{font-size:3.1rem;font-weight:800;text-align:center;color:#ffd84d;font-variant-numeric:tabular-nums;margin:0 0 10px}
+.swlist{list-style:none;margin:0;padding:0}
+.swlist li{display:flex;gap:8px;align-items:center;padding:10px 6px;border-bottom:1px solid #ffffff1a;font-size:.95rem}
+.swlist li:last-child{border-bottom:0}
+.swlist li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.swlist li b{font-variant-numeric:tabular-nums}
+.swlist li small{opacity:.65;min-width:62px;text-align:right;font-variant-numeric:tabular-nums}
+.swlist li.win{background:#ffd84d2e;box-shadow:inset 3px 0 0 #ffd84d;border-radius:8px}
