@@ -3,10 +3,24 @@ const URL_=process.env.KV_REST_API_URL||process.env.UPSTASH_REDIS_REST_URL;
 const TOK=process.env.KV_REST_API_TOKEN||process.env.UPSTASH_REDIS_REST_TOKEN;
 const Q=require('./_q.json');
 const E=require('./_e.json');
+const SONG=require('./_s.json');
 const TTL=6*3600, ANSWER_MS=20000, MAX_PLAYERS=6, LOCK_MS=18000;
+// Song rounds need longer to buzz: the clip runs 30s and players want to hear a line first.
+const WIN_MS=45000;
+const buzzWindowMs=s=>s.mode==='song'?WIN_MS:ANSWER_MS;
 // Stopwatch mode: the server picks how long the hidden stopwatch runs and never sends that number
 // before the reveal, so nobody can read the answer off the page.
 const SW_MIN=5000, SW_MAX=20000, SW_STEP=100, SW_GUESS_MS=20000;
+// Song mode: films whose iTunes soundtrack was baked into _s.json, each with 30s preview URLs.
+let SPOOL=null;
+function songPool(){
+  if(!SPOOL)SPOOL=Object.keys(SONG).filter(k=>SONG[k]&&SONG[k].songs&&SONG[k].songs.length);
+  return SPOOL;
+}
+function setSong(s){
+  const f=SONG[s.deck[s.i]]||{};const songs=f.songs||[];
+  s.cur={id:f.id,title:f.title,year:f.year,song:songs.length?songs[Math.floor(Math.random()*songs.length)]:null};
+}
 const TMDB=process.env.TMDB_API_KEY||'';
 const FBU=(process.env.FIREBASE_DB_URL||'').replace(/\/+$/,'');
 const FBS=process.env.FIREBASE_DB_SECRET||'';
@@ -138,6 +152,7 @@ function lev1(a,b){if(Math.abs(a.length-b.length)>1)return false;let i=0;while(i
 // Correct if the typed movie is the stored one, or any movie whose TMDB cast has all shown actors.
 async function judge(text,q){
   if(q.jumble){const a=norm(text).replace(/ /g,''),b=norm(q.title).replace(/ /g,'');return{ok:!!a&&a===b}}
+  if(q.song){const a=norm(text);return{ok:!!a&&a===norm(q.title)}}
   if(q.english){
     const a=norm(text).replace(/ /g,'');if(!a)return{ok:false};
     const c=[norm(q.title).replace(/ /g,''),...(q.al||[]).map(x=>norm(x).replace(/ /g,''))];
@@ -208,18 +223,19 @@ function finishRound(s,ev){
 }
 const FACE=m=>m==='blur'||m==='crop';
 const actorsIn=(yf,yt)=>{const seen=new Set(),out=[];for(const q of Q){if(+q.year<yf||+q.year>yt)continue;for(const n of (q.a||[]).slice(0,3)){if(!seen.has(n)){seen.add(n);out.push(n)}}}return out};
-const qOf=s=>s.mode==='english'?{id:englishId(s.cur||{}),title:(s.cur||{}).title||'',year:(s.cur||{}).year||'',english:true,al:(s.cur||{}).al||[]}:FACE(s.mode)?{id:(s.cur||{}).name||'',title:(s.cur||{}).name||'',year:'',face:true}:s.mode==='jumble'?{id:(s.cur||{}).title||'',title:(s.cur||{}).title||'',year:(s.cur||{}).year||'',jumble:true}:Q.find(q=>q.id===s.deck[s.i]);
+const qOf=s=>s.mode==='english'?{id:englishId(s.cur||{}),title:(s.cur||{}).title||'',year:(s.cur||{}).year||'',english:true,al:(s.cur||{}).al||[]}:s.mode==='song'?{id:(s.cur||{}).id||'',title:(s.cur||{}).title||'',year:(s.cur||{}).year||'',song:true}:FACE(s.mode)?{id:(s.cur||{}).name||'',title:(s.cur||{}).name||'',year:'',face:true}:s.mode==='jumble'?{id:(s.cur||{}).title||'',title:(s.cur||{}).title||'',year:(s.cur||{}).year||'',jumble:true}:Q.find(q=>q.id===s.deck[s.i]);
 function view(s,me){
   const q=s.phase==='lobby'?null:qOf(s);
   const left=s.buzzer!==null&&!s.done?Math.max(0,s.buzzAt+ANSWER_MS-Date.now()):0;
   return{v:s.v,mode:s.mode||'movie',code:s.code,phase:s.phase,players:s.players.map(p=>p.name),cap:cap(s),me,goal:s.goal,yf:s.yf,yt:s.yt,n:s.n,sc:s.players.map((_,i)=>s.sc[i]||0),
-    qid:q?q.id:null,i:s.i,round:s.round??s.i,buzzWindow:s.openAt||0,buzzer:s.buzzer,tried:s.players.map((_,i)=>!!s.tried[i]),done:s.done,over:s.over,exhausted:!!s.exhausted,ev:s.ev,left,oleft:(!s.done&&s.buzzer===null&&s.openAt)?Math.max(0,s.openAt+ANSWER_MS-Date.now()):0,
+    qid:q?q.id:null,i:s.i,round:s.round??s.i,buzzWindow:s.openAt||0,buzzer:s.buzzer,tried:s.players.map((_,i)=>!!s.tried[i]),done:s.done,over:s.over,exhausted:!!s.exhausted,ev:s.ev,left,oleft:(!s.done&&s.buzzer===null&&s.openAt)?Math.max(0,s.openAt+buzzWindowMs(s)-Date.now()):0,
     ph:(s.cur&&s.cur.photo)||'',jb:s.mode==='jumble'?((s.cur&&s.cur.jb)||''):'',el:s.run?(s.el||0)+Date.now()-s.run:(s.el||0),
     englishRemaining:s.mode==='english'&&s.over?englishAvailable(s).length:null,
     sw:s.mode==='stopwatch'?{phase:s.done?'done':(s.swRun?'run':(s.swAt?'guess':'idle')),started:!!s.swStart,run:!!s.swRun,
       mine:(s.swG&&s.swG[me]!==undefined)?s.swG[me]:null,count:s.swG?Object.keys(s.swG).length:0,players:s.players.length,
       guessLeft:(!s.done&&s.swAt)?Math.max(0,s.swAt+SW_GUESS_MS-Date.now()):0,
       answer:s.done?s.swAnswer:null,rows:s.done?(s.swRows||null):null,winners:s.done?(s.swWinners||null):null}:undefined,
+    song:(s.mode==='song'&&s.cur&&s.cur.song)?{track:s.done?(s.cur.song.t||''):'',album:s.done?(s.cur.song.a||''):''}:undefined,
     clue:s.mode==='english'?((s.cur&&s.cur.en)||''):'',reveal:s.done&&q?{title:q.title,year:q.year}:null};
 }
 function lazy(s){ // Answer deadline, or no eligible player buzzed before the clue timer ran out.
@@ -230,7 +246,7 @@ function lazy(s){ // Answer deadline, or no eligible player buzzed before the cl
     if(!s.swRun&&s.swAt&&now>=s.swAt+SW_GUESS_MS){resolveStopwatch(s);return true}
     return false;
   }
-  if(s.phase==='play'&&!s.done&&s.buzzer===null&&s.openAt&&Date.now()>=s.openAt+ANSWER_MS){finishRound(s,{t:'none',text:''});return true}
+  if(s.phase==='play'&&!s.done&&s.buzzer===null&&s.openAt&&Date.now()>=s.openAt+buzzWindowMs(s)){finishRound(s,{t:'none',text:''});return true}
   if(s.phase==='play'&&!s.done&&s.buzzer!==null&&Date.now()>=s.buzzAt+ANSWER_MS){wrong(s,s.buzzer,'(no answer)',true);return true}
   return false;
 }
@@ -265,7 +281,7 @@ module.exports=async(req,res)=>{
       const pid=crypto.randomBytes(18).toString('base64url');
       const goal=Math.min(20,Math.max(1,parseInt(b.goal)||5));
       let yf=parseInt(b.yf),yt=parseInt(b.yt);if(!(yf>=1900&&yf<=2100))yf=1900;if(!(yt>=1900&&yt<=2100))yt=2100;if(yf>yt){const t=yf;yf=yt;yt=t}
-      const mode=['blur','crop','jumble','english','stopwatch'].includes(b.mode)?b.mode:'movie';
+      const mode=['blur','crop','jumble','english','stopwatch','song'].includes(b.mode)?b.mode:'movie';
       // English-title mode filters its own deck by year, so check that deck's range, not the movie pool's.
       if(mode==='english'){
         const inE=englishPool({yf,yt});
@@ -273,8 +289,9 @@ module.exports=async(req,res)=>{
           const ys=E.map(x=>+x.year).filter(Boolean),lo=Math.min.apply(null,ys),hi=Math.max.apply(null,ys);
           return res.status(400).json({error:'No English-title movies between '+yf+' and '+yt+'. The deck covers '+lo+' to '+hi+' - widen the range.'});
         }
-      }else if(mode!=='stopwatch'&&!Q.some(q=>+q.year>=yf&&+q.year<=yt))return res.status(400).json({error:'No movies in that year range'});
+      }else if(mode!=='stopwatch'&&mode!=='song'&&!Q.some(q=>+q.year>=yf&&+q.year<=yt))return res.status(400).json({error:'No movies in that year range'});
       let n=mode==='stopwatch'?0:Q.filter(q=>+q.year>=yf&&+q.year<=yt).length;
+      if(mode==='song')n=songPool().length;
       if(mode==='jumble')n=(await jumbleDeck()).length;
       if(mode==='english')n=englishPool({yf,yt}).length;
       const s={v:1,mode,code:'',phase:'lobby',players:[{id:pid,name:name||'Player 1'}],cap:b.multiplayer===true?MAX_PLAYERS:2,buzzWindows:b.buzzWindows===true,goal,yf,yt,n,sc:[0],deck:[],i:0,buzzer:null,buzzAt:0,tried:[false],done:false,over:false,ev:null};
@@ -303,7 +320,7 @@ module.exports=async(req,res)=>{
       if(me<0)return res.status(403).json({error:'Not in this room'});
       const needs=s.phase==='play'&&!s.done&&(s.mode==='stopwatch'
         ?(s.swRun?Date.now()>=s.swStart+s.swDur:!!(s.swAt&&Date.now()>=s.swAt+SW_GUESS_MS))
-        :((s.buzzer!==null&&Date.now()>=s.buzzAt+ANSWER_MS)||(s.buzzer===null&&s.openAt&&Date.now()>=s.openAt+ANSWER_MS)));
+        :((s.buzzer!==null&&Date.now()>=s.buzzAt+ANSWER_MS)||(s.buzzer===null&&s.openAt&&Date.now()>=s.openAt+buzzWindowMs(s))));
       if(needs){
         s=await withLock(code,async save=>{const s2=JSON.parse(await r(['GET',key(code)]));if(s2&&lazy(s2)){s2.v++;await save(s2)}return s2});
         if(!s)return res.status(404).json({error:'Room not found or expired'});
@@ -342,13 +359,15 @@ module.exports=async(req,res)=>{
         if(s.mode==='stopwatch'){
           s.deck=[];s.i=0;s.used=[];s.n=0;s.exhausted=s.over=false;openRound(s);
         }else{
-        if(s.mode==='jumble')s.deck=shuffle(await jumbleDeck());
+        if(s.mode==='song')s.deck=shuffle(songPool());
+        else if(s.mode==='jumble')s.deck=shuffle(await jumbleDeck());
         else if(s.mode!=='english')s.deck=shuffle(Q.filter(q=>+q.year>=(s.yf||1900)&&+q.year<=(s.yt||2100)).map(q=>q.id));
         if(!s.deck.length)return{status:409,error:'No movies in that year range'};
         s.i=0;s.used=[];s.exhausted=s.over=false;
         if(FACE(s.mode))s.cur=await popLead(s);
         else if(s.mode==='jumble')setJumble(s);
         else if(s.mode==='english')setEnglish(s);
+        else if(s.mode==='song')setSong(s);
         if(FACE(s.mode)&&!s.cur)return{status:409,error:'No faces in that year range'};
         s.n=s.deck.length;openRound(s);
         }
@@ -399,6 +418,7 @@ module.exports=async(req,res)=>{
             }else s.i++;
             if(s.mode==='jumble')setJumble(s);
             else if(s.mode==='english')setEnglish(s);
+            else if(s.mode==='song')setSong(s);
             openRound(s);
           }
         }else return{status:400,error:'Unknown action'};
