@@ -8,7 +8,7 @@ const YMIN=1950,YMAX=2026;
 const NT=new Map();
 const IMGF='https://image.tmdb.org/t/p/h632';
 let MODE='movie',ACT={},ACTN=[];
-const MODES={movie:{ic:'🎬',name:'Guess the Movie',d:'4 actors, name the film'},blur:{ic:'🌫️',name:'Blurred Face',d:'Photo clears slowly, name the star'},jumble:{ic:'🔀',name:'Jumbled Movie',d:'Scrambled letters, name the film'}};
+const MODES={movie:{ic:'🎬',name:'Guess the Movie',d:'4 actors, name the film'},blur:{ic:'🌫️',name:'Blurred Face',d:'Photo clears slowly, name the star'},jumble:{ic:'🔀',name:'Jumbled Movie',d:'Scrambled letters, name the film'},english:{ic:'🔤',name:'English Title',d:'English meaning, name the Telugu film'}};
 const isFace=m=>m==='blur'||m==='crop'; // normalized -> display title
 async function init(){
   Q=window.QUESTIONS;
@@ -20,7 +20,7 @@ async function init(){
   const pm=path.match(/^\/r\/([a-z]{4})$/);
   const h=(pm?pm[1]:(location.hash||'')).replace(/[^A-Za-z]/g,'').toUpperCase();
   const sv=JSON.parse(localStorage.getItem('ttb')||'null');
-  const nm_=path.match(/^\/new\/(movie|blur|jumble)$/);
+  const nm_=path.match(/^\/new\/(movie|blur|jumble|english)$/);
   if(nm_){home('',nm_[1]);return}
   if(path==='/home'||path==='/new'){home('');return}
   if(sv&&(!h||h===sv.code)){ME=sv;start()}else home(h);
@@ -47,7 +47,7 @@ async function api(body){
   }catch(e){return{error:'No connection'}}
 }
 function goHome(){stop();S=null;ME=null;localStorage.removeItem('ttb');history.pushState(null,'','/home');home('')}
-addEventListener('popstate',()=>{const p=location.pathname.replace(/\/+$/,'').toLowerCase(),m=p.match(/^\/new\/(movie|blur|jumble)$/);if(m||p==='/home'||p==='/new'){stop();S=null;ME=null;localStorage.removeItem('ttb');home('',m?m[1]:null)}});
+addEventListener('popstate',()=>{const p=location.pathname.replace(/\/+$/,'').toLowerCase(),m=p.match(/^\/new\/(movie|blur|jumble|english)$/);if(m||p==='/home'||p==='/new'){stop();S=null;ME=null;localStorage.removeItem('ttb');home('',m?m[1]:null)}});
 function home(prefill,mode){
   stop();S=null;ME=null;localStorage.removeItem('ttb');
   if(mode&&!MODES[mode])mode=null;
@@ -158,12 +158,12 @@ function render(){
     $('#lv').onclick=goHome;
     return;
   }
-  const q=(isFace(S.mode)||S.mode==='jumble')?null:QM[S.qid];
+  const q=(isFace(S.mode)||S.mode==='jumble'||S.mode==='english')?null:QM[S.qid];
   if(BLK!==S.qid+'/'+S.i){BLK=S.qid+'/'+S.i;BLT0=Date.now()}
   const msg=evText();
   const mine=S.buzzer===S.me&&!S.done;
   app.innerHTML=`${scoreHtml()}
-  ${S.mode==='jumble'?`<div class="jum">${esc((S.jb||'').split('').join(' '))}</div>`:isFace(S.mode)?faceHtml():'<div class="photos">'}${(q?q.actors:[]).map((a,i)=>`<div style="background-image:url(${IMG}${a.photo})">${i===0&&!S.done?`<i class="bl" style="animation-delay:-${((Date.now()-BLT0)/1000).toFixed(2)}s"></i>`:''}${S.done?`<span>${esc(a.name)}</span>`:''}</div>`).join('')}${(isFace(S.mode)||S.mode==='jumble')?'':'</div>'}
+  ${S.mode==='jumble'?`<div class="jum">${esc((S.jb||'').split('').join(' '))}</div>`:S.mode==='english'?`<div class="enclue"><small>English meaning of the title</small><b>${esc(S.clue||'')}</b></div>`:isFace(S.mode)?faceHtml():'<div class="photos">'}${(q?q.actors:[]).map((a,i)=>`<div style="background-image:url(${IMG}${a.photo})">${i===0&&!S.done?`<i class="bl" style="animation-delay:-${((Date.now()-BLT0)/1000).toFixed(2)}s"></i>`:''}${S.done?`<span>${esc(a.name)}</span>`:''}</div>`).join('')}${(isFace(S.mode)||S.mode==='jumble'||S.mode==='english')?'':'</div>'}
   <div class="msg" id="msg">${msg}</div><div class="msg small" id="cdn"></div>
   ${S.buzzer===null&&!S.done?`<div class="buzz"><button id="bz" ${S.tried[S.me]?'disabled':''}>${S.tried[S.me]?'Locked this round':'BUZZ!'}</button></div>`:''}
   ${mine?`<div class="ans"><input id="ain" placeholder="${isFace(S.mode)?'Type the actor name…':'Type the movie name…'}" autocomplete="off" autocapitalize="words" enterkeyhint="go"><ul class="sugg" id="sug" hidden></ul><button class="go" id="sub">Answer</button></div>`:''}
