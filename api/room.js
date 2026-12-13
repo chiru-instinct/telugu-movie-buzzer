@@ -157,7 +157,7 @@ function view(s,me){
   const q=s.phase==='lobby'?null:qOf(s);
   const left=s.buzzer!==null&&!s.done?Math.max(0,s.buzzAt+ANSWER_MS-Date.now()):0;
   return{v:s.v,mode:s.mode||'movie',code:s.code,phase:s.phase,players:s.players.map(p=>p.name),cap:cap(s),me,goal:s.goal,yf:s.yf,yt:s.yt,n:s.n,sc:s.players.map((_,i)=>s.sc[i]||0),
-    qid:q?q.id:null,i:s.i,round:s.round??s.i,buzzer:s.buzzer,tried:s.players.map((_,i)=>!!s.tried[i]),done:s.done,over:s.over,exhausted:!!s.exhausted,ev:s.ev,left,oleft:(!s.done&&s.buzzer===null&&s.openAt)?Math.max(0,s.openAt+ANSWER_MS-Date.now()):0,
+    qid:q?q.id:null,i:s.i,round:s.round??s.i,buzzWindow:s.openAt||0,buzzer:s.buzzer,tried:s.players.map((_,i)=>!!s.tried[i]),done:s.done,over:s.over,exhausted:!!s.exhausted,ev:s.ev,left,oleft:(!s.done&&s.buzzer===null&&s.openAt)?Math.max(0,s.openAt+ANSWER_MS-Date.now()):0,
     ph:(s.cur&&s.cur.photo)||'',jb:s.mode==='jumble'?((s.cur&&s.cur.jb)||''):'',el:s.run?(s.el||0)+Date.now()-s.run:(s.el||0),
     clue:s.mode==='english'?((s.cur&&s.cur.en)||''):'',reveal:s.done&&q?{title:q.title,year:q.year}:null};
 }
@@ -209,7 +209,7 @@ module.exports=async(req,res)=>{
       let n=Q.filter(q=>+q.year>=yf&&+q.year<=yt).length;
       if(mode==='jumble')n=(await jumbleDeck()).length;
       if(mode==='english')n=E.filter(x=>+x.year>=yf&&+x.year<=yt).length;
-      const s={v:1,mode,code:'',phase:'lobby',players:[{id:pid,name:name||'Player 1'}],cap:b.multiplayer===true?MAX_PLAYERS:2,goal,yf,yt,n,sc:[0],deck:[],i:0,buzzer:null,buzzAt:0,tried:[false],done:false,over:false,ev:null};
+      const s={v:1,mode,code:'',phase:'lobby',players:[{id:pid,name:name||'Player 1'}],cap:b.multiplayer===true?MAX_PLAYERS:2,buzzWindows:b.buzzWindows===true,goal,yf,yt,n,sc:[0],deck:[],i:0,buzzer:null,buzzAt:0,tried:[false],done:false,over:false,ev:null};
       for(let j=0;j<10;j++){
         s.code=code4();
         if(await r(['SET',key(s.code),JSON.stringify(s),'NX','EX',TTL])==='OK')return res.json({pid,state:view(s,0)});
@@ -277,8 +277,9 @@ module.exports=async(req,res)=>{
         if(lazy(s)){s.v++;await save(s)}
         if(a==='buzz'){
           if(s.done||s.buzzer!==null||s.tried[me])return{state:view(s,me),pid};
-          // A buzz is never dropped because the phone's copy of the round index is a beat behind:
-          // the phase/buzzer/tried guards above already decide whether this round is open.
+          // Only a new press can claim a reopened chance. Don't use the round index:
+          // the previous reliability fix allows a late press into an untouched round.
+          if(s.buzzWindows&&s.tried.some(Boolean)&&b.buzzWindow!==s.openAt)return{state:view(s,me),pid};
           s.el=(s.el||0)+(s.run?Date.now()-s.run:0);s.run=null;s.buzzer=me;s.buzzAt=Date.now();s.ev={t:'buzz',who:me};
         }else if(a==='answer'){
           if(s.buzzer!==me||s.done||!verdict||verdict.buzzAt!==s.buzzAt||qOf(s).id!==verdict.qid)return{state:view(s,me),pid};
