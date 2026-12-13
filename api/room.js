@@ -2,6 +2,7 @@
 const URL_=process.env.KV_REST_API_URL||process.env.UPSTASH_REDIS_REST_URL;
 const TOK=process.env.KV_REST_API_TOKEN||process.env.UPSTASH_REDIS_REST_TOKEN;
 const Q=require('./_q.json');
+const E=require('./_e.json');
 const TTL=6*3600, ANSWER_MS=20000;
 const TMDB=process.env.TMDB_API_KEY||'';
 const FBU=(process.env.FIREBASE_DB_URL||'').replace(/\/+$/,'');
@@ -87,9 +88,17 @@ function jumbleOf(title){
   return out;
 }
 function setJumble(s){const it=s.deck[s.i]||{};s.cur={title:it.title||'',year:it.year||'',jb:jumbleOf(it.title||'')};}
+// English-title mode: the clue is the English meaning of a popular Telugu film's title.
+function setEnglish(s){const it=E[s.deck[s.i]]||{};s.cur={title:it.title||'',year:it.year||'',en:it.en||'',al:it.al||[]};}
+function lev1(a,b){if(Math.abs(a.length-b.length)>1)return false;let i=0;while(i<a.length&&i<b.length&&a[i]===b[i])i++;if(i===a.length&&i===b.length)return true;if(a.length===b.length)return a.slice(i+1)===b.slice(i+1);if(a.length>b.length)return a.slice(i+1)===b.slice(i);return a.slice(i)===b.slice(i+1)}
 // Correct if the typed movie is the stored one, or any movie whose TMDB cast has all shown actors.
 async function judge(text,q){
   if(q.jumble){const a=norm(text).replace(/ /g,''),b=norm(q.title).replace(/ /g,'');return{ok:!!a&&a===b}}
+  if(q.english){
+    const a=norm(text).replace(/ /g,'');if(!a)return{ok:false};
+    const c=[norm(q.title).replace(/ /g,''),...(q.al||[]).map(x=>norm(x).replace(/ /g,''))];
+    return{ok:c.includes(a)||(a.length>=6&&c.some(x=>lev1(a,x)))}
+  }
   if(q.face){
     const a=norm(text),b=norm(q.title);if(!a)return{ok:false};
     if(a===b)return{ok:true};
@@ -123,14 +132,14 @@ const code4=()=>{const c='ABCDEFGHJKLMNPQRSTUVWXYZ';let s='';for(let i=0;i<4;i++
 const key=c=>'ttb:room:'+c;
 const FACE=m=>m==='blur'||m==='crop';
 const actorsIn=(yf,yt)=>{const seen=new Set(),out=[];for(const q of Q){if(+q.year<yf||+q.year>yt)continue;for(const n of (q.a||[]).slice(0,3)){if(!seen.has(n)){seen.add(n);out.push(n)}}}return out};
-const qOf=s=>FACE(s.mode)?{id:(s.cur||{}).name||'',title:(s.cur||{}).name||'',year:'',face:true}:s.mode==='jumble'?{id:(s.cur||{}).title||'',title:(s.cur||{}).title||'',year:(s.cur||{}).year||'',jumble:true}:Q.find(q=>q.id===s.deck[s.i]);
+const qOf=s=>s.mode==='english'?{id:'en'+((s.cur||{}).title||''),title:(s.cur||{}).title||'',year:(s.cur||{}).year||'',english:true,al:(s.cur||{}).al||[]}:FACE(s.mode)?{id:(s.cur||{}).name||'',title:(s.cur||{}).name||'',year:'',face:true}:s.mode==='jumble'?{id:(s.cur||{}).title||'',title:(s.cur||{}).title||'',year:(s.cur||{}).year||'',jumble:true}:Q.find(q=>q.id===s.deck[s.i]);
 function view(s,me){
   const q=s.phase==='lobby'?null:qOf(s);
   const left=s.buzzer!==null&&!s.done?Math.max(0,s.buzzAt+ANSWER_MS-Date.now()):0;
   return{v:s.v,mode:s.mode||'movie',code:s.code,phase:s.phase,players:s.players.map(p=>p.name),me,goal:s.goal,yf:s.yf,yt:s.yt,n:s.n,sc:s.sc,
     qid:q?q.id:null,i:s.i,buzzer:s.buzzer,tried:s.tried,done:s.done,over:s.over,ev:s.ev,left,oleft:(!s.done&&s.buzzer===null&&s.openAt)?Math.max(0,s.openAt+ANSWER_MS-Date.now()):0,
     ph:(s.cur&&s.cur.photo)||'',jb:s.mode==='jumble'?((s.cur&&s.cur.jb)||''):'',el:s.run?(s.el||0)+Date.now()-s.run:(s.el||0),
-    reveal:s.done&&q?{title:q.title,year:q.year}:null};
+    clue:s.mode==='english'?((s.cur&&s.cur.en)||''):'',reveal:s.done&&q?{title:q.title,year:q.year}:null};
 }
 function lazy(s){ // answer timeout; also end the round if the other player never buzzes
   if(s.phase==='play'&&!s.done&&s.buzzer===null&&s.openAt&&Date.now()>s.openAt+ANSWER_MS){s.done=true;s.ev={t:'none',who:s.tried[0]?0:1,text:''};return true}
@@ -165,9 +174,10 @@ module.exports=async(req,res)=>{
       const goal=Math.min(20,Math.max(1,parseInt(b.goal)||5));
       let yf=parseInt(b.yf),yt=parseInt(b.yt);if(!(yf>=1900&&yf<=2100))yf=1900;if(!(yt>=1900&&yt<=2100))yt=2100;if(yf>yt){const t=yf;yf=yt;yt=t}
       if(!Q.some(q=>+q.year>=yf&&+q.year<=yt))return res.status(400).json({error:'No movies in that year range'});
-      const mode=['blur','crop','jumble'].includes(b.mode)?b.mode:'movie';
+      const mode=['blur','crop','jumble','english'].includes(b.mode)?b.mode:'movie';
       let n=Q.filter(q=>+q.year>=yf&&+q.year<=yt).length;
       if(mode==='jumble')n=(await jumbleDeck()).length;
+      if(mode==='english')n=E.length;
       const s={v:1,mode,code,phase:'lobby',players:[{id:pid,name:name||'Player 1'}],goal,yf,yt,n,sc:[0,0],deck:[],i:0,buzzer:null,buzzAt:0,tried:[false,false],done:false,over:false,ev:null};
       await r(['SET',key(code),JSON.stringify(s),'EX',TTL]);
       return res.json({pid,state:view(s,0)});
@@ -217,7 +227,7 @@ module.exports=async(req,res)=>{
         if(a==='start'&&me!==0)return{status:403,error:'Only the host can start'};
         if(a==='start'&&s.phase!=='lobby')return{state:view(s,me)};
         if(a==='rematch'&&!s.over)return{state:view(s,me)};
-        s.openAt=0;s.phase='play';s.sc=[0,0];if(s.mode==='jumble'){s.deck=shuffle(await jumbleDeck())}else{s.deck=shuffle(Q.filter(q=>+q.year>=(s.yf||1900)&&+q.year<=(s.yt||2100)).map(q=>q.id));if(!s.deck.length)s.deck=shuffle(Q.map(q=>q.id))}s.i=0;s.used=[];if(FACE(s.mode))s.cur=await popLead(s);else if(s.mode==='jumble'){setJumble(s);s.n=s.deck.length}s.el=0;s.run=Date.now();s.buzzer=null;s.tried=[false,false];s.done=false;s.over=false;s.ev=null;
+        s.openAt=0;s.phase='play';s.sc=[0,0];if(s.mode==='jumble'){s.deck=shuffle(await jumbleDeck())}else if(s.mode==='english'){s.deck=shuffle(E.map((x,k)=>k))}else{s.deck=shuffle(Q.filter(q=>+q.year>=(s.yf||1900)&&+q.year<=(s.yt||2100)).map(q=>q.id));if(!s.deck.length)s.deck=shuffle(Q.map(q=>q.id))}s.i=0;s.used=[];if(FACE(s.mode))s.cur=await popLead(s);else if(s.mode==='jumble'){setJumble(s);s.n=s.deck.length}else if(s.mode==='english'){setEnglish(s);s.n=s.deck.length}s.el=0;s.run=Date.now();s.buzzer=null;s.tried=[false,false];s.done=false;s.over=false;s.ev=null;
       }else if(s.phase!=='play')return{status:409,error:'Game has not started'};
       else{
         lazy(s);
@@ -235,7 +245,7 @@ module.exports=async(req,res)=>{
           }else wrong(s,me,text,false);
         }else if(a==='next'){
           if(!s.done||s.over||b.i!==s.i)return{state:view(s,me),pid};
-          s.openAt=0;s.i=(s.i+1)%s.deck.length;if(FACE(s.mode))s.cur=await popLead(s);else if(s.mode==='jumble')setJumble(s);s.el=0;s.run=Date.now();s.buzzer=null;s.tried=[false,false];s.done=false;s.ev=null;
+          s.openAt=0;s.i=(s.i+1)%s.deck.length;if(FACE(s.mode))s.cur=await popLead(s);else if(s.mode==='jumble')setJumble(s);else if(s.mode==='english')setEnglish(s);s.el=0;s.run=Date.now();s.buzzer=null;s.tried=[false,false];s.done=false;s.ev=null;
         }else return{status:400,error:'Unknown action'};
       }
       s.v++;
