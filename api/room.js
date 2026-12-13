@@ -92,7 +92,45 @@ function jumbleOf(title){
 }
 function setJumble(s){const it=s.deck[s.i]||{};s.cur={title:it.title||'',year:it.year||'',jb:jumbleOf(it.title||'')};}
 // English-title mode: the clue is the English meaning of a popular Telugu film's title.
-function setEnglish(s){const it=E[s.deck[s.i]]||{};s.cur={title:it.title||'',year:it.year||'',en:it.en||'',al:it.al||[]};}
+// Keep catalog indices append-only so rooms opened before a deploy can still finish.
+const englishKey=x=>norm(String(x||'').replace(/^(?:a|an|the)\s+/i,'')).replace(/ /g,'');
+const englishId=it=>crypto.createHash('sha256').update(englishKey(it.en)).digest('hex').slice(0,16);
+function englishPool(s){
+  const clues=new Set(),titles=new Set(),out=[];
+  E.forEach((it,k)=>{
+    const title=englishKey(it.title),clue=englishKey(it.en);
+    if(+it.year<s.yf||+it.year>s.yt||!title||!clue||clues.has(clue)||titles.has(title))return;
+    clues.add(clue);titles.add(title);out.push(k);
+  });
+  return out;
+}
+function englishAvailable(s){
+  const seen=new Set(s.englishSeen||[]),titles=new Set();
+  // Old rooms have not stored their history; recover the current game's prefix.
+  if(!s.englishSeen&&s.phase==='play')for(const k of (s.deck||[]).slice(0,s.i+1)){
+    if(E[k]){seen.add(englishId(E[k]));titles.add(englishKey(E[k].title))}
+  }
+  return englishPool(s).filter(k=>!seen.has(englishId(E[k]))&&!titles.has(englishKey(E[k].title)));
+}
+function englishShuffle(a){
+  for(let i=a.length-1;i>0;i--){const j=crypto.randomInt(i+1);[a[i],a[j]]=[a[j],a[i]]}
+  return a;
+}
+function englishDeal(s){
+  const deck=englishAvailable(s),recent=new Set(s.englishRecent||[]);
+  if(!recent.size)return englishShuffle(deck);
+  const fresh=englishShuffle(deck.filter(k=>!recent.has(englishId(E[k]))));
+  const seen=deck.filter(k=>recent.has(englishId(E[k])));
+  // Favor unseen clues for the first five slots in a fresh room, then shuffle the rest together.
+  return fresh.splice(0,5).concat(englishShuffle(fresh.concat(seen)));
+}
+function saveLegacyEnglishHistory(s){
+  if(!s.englishSeen&&s.phase==='play')s.englishSeen=(s.deck||[]).slice(0,s.i+1).filter(k=>E[k]).map(k=>englishId(E[k]));
+}
+function setEnglish(s){
+  const it=E[s.deck[s.i]];
+  s.cur={...it};s.englishSeen||(s.englishSeen=[]);s.englishSeen.push(englishId(it));
+}
 function lev1(a,b){if(Math.abs(a.length-b.length)>1)return false;let i=0;while(i<a.length&&i<b.length&&a[i]===b[i])i++;if(i===a.length&&i===b.length)return true;if(a.length===b.length)return a.slice(i+1)===b.slice(i+1);if(a.length>b.length)return a.slice(i+1)===b.slice(i);return a.slice(i)===b.slice(i+1)}
 // Correct if the typed movie is the stored one, or any movie whose TMDB cast has all shown actors.
 async function judge(text,q){
@@ -152,13 +190,14 @@ function finishRound(s,ev){
 }
 const FACE=m=>m==='blur'||m==='crop';
 const actorsIn=(yf,yt)=>{const seen=new Set(),out=[];for(const q of Q){if(+q.year<yf||+q.year>yt)continue;for(const n of (q.a||[]).slice(0,3)){if(!seen.has(n)){seen.add(n);out.push(n)}}}return out};
-const qOf=s=>s.mode==='english'?{id:'en'+((s.cur||{}).title||''),title:(s.cur||{}).title||'',year:(s.cur||{}).year||'',english:true,al:(s.cur||{}).al||[]}:FACE(s.mode)?{id:(s.cur||{}).name||'',title:(s.cur||{}).name||'',year:'',face:true}:s.mode==='jumble'?{id:(s.cur||{}).title||'',title:(s.cur||{}).title||'',year:(s.cur||{}).year||'',jumble:true}:Q.find(q=>q.id===s.deck[s.i]);
+const qOf=s=>s.mode==='english'?{id:englishId(s.cur||{}),title:(s.cur||{}).title||'',year:(s.cur||{}).year||'',english:true,al:(s.cur||{}).al||[]}:FACE(s.mode)?{id:(s.cur||{}).name||'',title:(s.cur||{}).name||'',year:'',face:true}:s.mode==='jumble'?{id:(s.cur||{}).title||'',title:(s.cur||{}).title||'',year:(s.cur||{}).year||'',jumble:true}:Q.find(q=>q.id===s.deck[s.i]);
 function view(s,me){
   const q=s.phase==='lobby'?null:qOf(s);
   const left=s.buzzer!==null&&!s.done?Math.max(0,s.buzzAt+ANSWER_MS-Date.now()):0;
   return{v:s.v,mode:s.mode||'movie',code:s.code,phase:s.phase,players:s.players.map(p=>p.name),cap:cap(s),me,goal:s.goal,yf:s.yf,yt:s.yt,n:s.n,sc:s.players.map((_,i)=>s.sc[i]||0),
     qid:q?q.id:null,i:s.i,round:s.round??s.i,buzzWindow:s.openAt||0,buzzer:s.buzzer,tried:s.players.map((_,i)=>!!s.tried[i]),done:s.done,over:s.over,exhausted:!!s.exhausted,ev:s.ev,left,oleft:(!s.done&&s.buzzer===null&&s.openAt)?Math.max(0,s.openAt+ANSWER_MS-Date.now()):0,
     ph:(s.cur&&s.cur.photo)||'',jb:s.mode==='jumble'?((s.cur&&s.cur.jb)||''):'',el:s.run?(s.el||0)+Date.now()-s.run:(s.el||0),
+    englishRemaining:s.mode==='english'&&s.over?englishAvailable(s).length:null,
     clue:s.mode==='english'?((s.cur&&s.cur.en)||''):'',reveal:s.done&&q?{title:q.title,year:q.year}:null};
 }
 function lazy(s){ // Answer deadline, or no eligible player buzzed before the clue timer ran out.
@@ -200,7 +239,7 @@ module.exports=async(req,res)=>{
       const mode=['blur','crop','jumble','english'].includes(b.mode)?b.mode:'movie';
       // English-title mode filters its own deck by year, so check that deck's range, not the movie pool's.
       if(mode==='english'){
-        const inE=E.filter(x=>+x.year>=yf&&+x.year<=yt);
+        const inE=englishPool({yf,yt});
         if(!inE.length){
           const ys=E.map(x=>+x.year).filter(Boolean),lo=Math.min.apply(null,ys),hi=Math.max.apply(null,ys);
           return res.status(400).json({error:'No English-title movies between '+yf+' and '+yt+'. The deck covers '+lo+' to '+hi+' - widen the range.'});
@@ -208,8 +247,9 @@ module.exports=async(req,res)=>{
       }else if(!Q.some(q=>+q.year>=yf&&+q.year<=yt))return res.status(400).json({error:'No movies in that year range'});
       let n=Q.filter(q=>+q.year>=yf&&+q.year<=yt).length;
       if(mode==='jumble')n=(await jumbleDeck()).length;
-      if(mode==='english')n=E.filter(x=>+x.year>=yf&&+x.year<=yt).length;
+      if(mode==='english')n=englishPool({yf,yt}).length;
       const s={v:1,mode,code:'',phase:'lobby',players:[{id:pid,name:name||'Player 1'}],cap:b.multiplayer===true?MAX_PLAYERS:2,buzzWindows:b.buzzWindows===true,goal,yf,yt,n,sc:[0],deck:[],i:0,buzzer:null,buzzAt:0,tried:[false],done:false,over:false,ev:null};
+      if(mode==='english'&&Array.isArray(b.englishRecent))s.englishRecent=b.englishRecent.slice(-24).filter(x=>typeof x==='string'&&/^[a-f0-9]{16}$/.test(x));
       for(let j=0;j<10;j++){
         s.code=code4();
         if(await r(['SET',key(s.code),JSON.stringify(s),'NX','EX',TTL])==='OK')return res.json({pid,state:view(s,0)});
@@ -261,10 +301,15 @@ module.exports=async(req,res)=>{
         if(a==='start'&&me!==0)return{status:403,error:'Only the host can start'};
         if(a==='start'&&s.phase!=='lobby')return{state:view(s,me)};
         if(a==='rematch'&&!s.over)return{state:view(s,me)};
+        if(s.mode==='english'){
+          saveLegacyEnglishHistory(s);
+          const deck=englishDeal(s);
+          if(!deck.length)return{status:409,error:'No unused clues left in this room. Create a new room or choose a wider year range.'};
+          s.deck=deck;delete s.englishRecent;
+        }
         s.phase='play';s.sc=s.players.map(()=>0);
         if(s.mode==='jumble')s.deck=shuffle(await jumbleDeck());
-        else if(s.mode==='english')s.deck=shuffle(E.map((x,k)=>k).filter(k=>+E[k].year>=(s.yf||1900)&&+E[k].year<=(s.yt||2100)));
-        else s.deck=shuffle(Q.filter(q=>+q.year>=(s.yf||1900)&&+q.year<=(s.yt||2100)).map(q=>q.id));
+        else if(s.mode!=='english')s.deck=shuffle(Q.filter(q=>+q.year>=(s.yf||1900)&&+q.year<=(s.yt||2100)).map(q=>q.id));
         if(!s.deck.length)return{status:409,error:'No movies in that year range'};
         s.i=0;s.used=[];s.exhausted=s.over=false;
         if(FACE(s.mode))s.cur=await popLead(s);
@@ -297,7 +342,12 @@ module.exports=async(req,res)=>{
             if(next){s.cur=next;openRound(s)}else{s.i=last;s.exhausted=s.over=true}
           }else if(s.i+1>=s.deck.length){s.exhausted=s.over=true}
           else{
-            s.i++;
+            if(s.mode==='english'){
+              saveLegacyEnglishHistory(s);
+              const seen=new Set(s.englishSeen);
+              do{s.i++}while(s.i<s.deck.length&&(!E[s.deck[s.i]]||seen.has(englishId(E[s.deck[s.i]]))));
+              if(s.i===s.deck.length){s.i--;s.exhausted=s.over=true;s.v++;await save(s);return{state:view(s,me),pid}}
+            }else s.i++;
             if(s.mode==='jumble')setJumble(s);
             else if(s.mode==='english')setEnglish(s);
             openRound(s);
