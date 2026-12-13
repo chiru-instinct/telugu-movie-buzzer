@@ -2,6 +2,14 @@ const IMG='https://image.tmdb.org/t/p/w185';
 let RTOK=false,FV=-1,FT0=0;
 let Q=[],TITLES=[],S=null,QM={},ME=null,POLL=null,LASTV=-1,CD=null;
 const $=s=>document.querySelector(s),app=$('#app');
+// One tap fires once: pointerdown for phones, click as the fallback, plus a short guard so a
+// re-render between touch-down and touch-up can neither double-fire nor swallow the tap.
+const LASTTAP={};
+function tap(sel,fn,ms){
+  const el=$(sel);if(!el)return;
+  const f=()=>{const t=Date.now();if(t-(LASTTAP[sel]||0)<(ms||500))return;LASTTAP[sel]=t;fn()};
+  el.onpointerdown=f;el.onclick=f;
+}
 const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
 const norm=s=>(s||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 const YMIN=1950,YMAX=2026;
@@ -39,12 +47,17 @@ function suggest(q){
 }
 
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-async function api(body){
+async function api(body,ms){
+  const c=typeof AbortController!=='undefined'?new AbortController():null;
+  const t=c?setTimeout(()=>{try{c.abort()}catch(e){}},ms||7000):null;
   try{
-    const r=await fetch('/api/room',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const o={method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
+    if(c)o.signal=c.signal;
+    const r=await fetch('/api/room',o);
     const j=await r.json().catch(()=>({error:'Bad response'}));
     if(!r.ok)return{error:j.error||'Error',status:r.status};return j;
-  }catch(e){return{error:'No connection'}}
+  }catch(e){return{error:'No connection',net:true}}
+  finally{if(t)clearTimeout(t)}
 }
 function goHome(){stop();S=null;ME=null;localStorage.removeItem('ttb');history.pushState(null,'','/home');home('')}
 addEventListener('popstate',()=>{const p=location.pathname.replace(/\/+$/,'').toLowerCase(),m=p.match(/^\/new\/(movie|blur|jumble|english)$/);if(m||p==='/home'||p==='/new'){stop();S=null;ME=null;localStorage.removeItem('ttb');home('',m?m[1]:null)}});
@@ -77,44 +90,66 @@ function home(prefill,mode){
   if(prefill)$('#nm').focus();
 }
 const save=()=>localStorage.setItem('ttb',JSON.stringify(ME));
-function stop(){closeRt();clearTimeout(POLL);POLL=null;clearInterval(CD);CD=null}
-function closeRt(){RTOK=false;clearTimeout(TO);if(ES){try{ES.close()}catch(e){}ES=null}}
-// Realtime push (Firebase Realtime Database): the server writes every room change, phones stream it. Polling stays as a slow safety net.
-let ES=null,TO=null;
+function stop(){POLLGEN++;closeRt();clearTimeout(POLL);POLL=null;clearInterval(CD);CD=null}
+function closeRt(){RTOK=false;clearTimeout(RTT);if(ES){try{ES.close()}catch(e){}ES=null}}
+// Realtime push (Firebase Realtime Database): the server writes every room change, both phones stream it.
+// Polling is the safety net and it must never stop, so every path through poll() reschedules it.
+let ES=null,TO=null,POLLGEN=0,RTL=0,RTT=null;
 function rt(){
   if(!ME||typeof EventSource==='undefined')return;
   const code=ME.code;
+  closeRt();RTOK=false;
   api({action:'token',code,pid:ME.pid}).then(j=>{
-    if(!j.fb||!ME||ME.code!==code)return;
-    ES=new EventSource(j.fb+'/live/'+code+'.json');
+    if(!j||!j.fb||!ME||ME.code!==code)return;
+    const es=new EventSource(j.fb+'/live/'+code+'.json');ES=es;
     const on=e=>{
-      RTOK=true;
+      RTL=Date.now();
       if(!ME||ME.code!==code)return;
       let m;try{m=JSON.parse(e.data)}catch(x){return}
       const st=m&&m.path==='/'?m.data:null;
-      if(!st||typeof st!=='object'||!S||st.v<=LASTV)return;
+      if(!st||typeof st!=='object')return;
+      RTOK=true;
+      if(!S||st.v<=LASTV)return;
       for(const k of['buzzer','ev','qid','reveal'])if(st[k]===undefined)st[k]=null;
-      st.me=S.me;LASTV=st.v;S=st;render();
+      st.me=S.me;LASTV=st.v;S=st;
+      try{render()}catch(x){}
     };
-    ES.addEventListener('put',on);ES.addEventListener('patch',on);
-    ES.onopen=()=>{RTOK=true};
-    ES.onerror=()=>{RTOK=false};
-  });
+    es.addEventListener('put',on);es.addEventListener('patch',on);
+    es.addEventListener('keep-alive',()=>{RTL=Date.now()});
+    es.onopen=()=>{RTOK=true;RTL=Date.now()};
+    es.onerror=()=>{RTOK=false;clearTimeout(RTT);RTT=setTimeout(()=>{if(ME&&ME.code===code)rt()},3000)};
+  },()=>{});
 }
 function start(){stop();LASTV=-1;S=null;poll(true);rt()}
+// Read the room right now: used when a phone wakes, a tab regains focus, or the network comes back.
+function resync(){if(!ME)return;clearTimeout(POLL);POLL=null;poll()}
 async function poll(first){
   if(!ME)return;
-  const j=await api({action:'state',code:ME.code,pid:ME.pid,v:LASTV});
-  if(!ME)return;
-  if(j.error&&(j.status===404||j.status===403)){app.innerHTML='';history.replaceState(null,'','/home');home();$('#err').textContent=j.error;return}
-  if(j.state&&(j.state.v!==LASTV)){LASTV=j.state.v;S=j.state;render()}
-  else if(j.state){S.left=j.state.left;tick()}
+  const gen=POLLGEN;
+  let j={};
+  try{j=await api({action:'state',code:ME.code,pid:ME.pid,v:LASTV})}catch(e){j={error:'No connection',net:true}}
+  if(!ME||gen!==POLLGEN)return;
+  if(j.error&&(j.status===404||j.status===403)){app.innerHTML='';history.replaceState(null,'','/home');home();const e=$('#err');if(e)e.textContent=j.error;return}
+  try{
+    if(j.state&&j.state.v>LASTV){LASTV=j.state.v;S=j.state;render()}
+    else if(j.state&&j.state.v===LASTV){S.left=j.state.left;tick()}
+  }catch(e){}
+  if(!ME||gen!==POLLGEN)return;
+  // A stream that has gone quiet for longer than Firebase's 30s keep-alive is treated as dead and rebuilt.
+  if(RTOK&&RTL&&Date.now()-RTL>45000){RTOK=false;rt()}
   POLL=setTimeout(poll,RTOK?4000:(S&&S.phase==='play'?900:1500));
 }
 async function act(action,extra){
-  const j=await api({action,code:ME.code,pid:ME.pid,i:S&&S.i,...extra});
-  if(j.state){LASTV=j.state.v;S=j.state;render()}
-  else if(j.error){const e=$('#err');if(e)e.textContent=j.error}
+  if(!ME)return;
+  const body={action,code:ME.code,pid:ME.pid,i:S&&S.i,...extra};
+  let j=await api(body);
+  if(j.error&&(j.net||j.status===503)){await new Promise(z=>setTimeout(z,220));if(!ME)return;j=await api(body)}
+  if(!ME)return;
+  if(j.state){
+    if(j.state.v>LASTV){LASTV=j.state.v;S=j.state;render()}
+    else if(j.state.v===LASTV){S.left=j.state.left;tick()}
+    else resync();
+  }else if(j.error){const e=$('#err');if(e)e.textContent=j.error;resync()}
 }
 const link=()=>location.origin+'/r/'+ME.code;
 function evText(){
@@ -142,6 +177,8 @@ function faceHtml(){
 }
 function render(){
   if(!S)return;
+  const af=document.activeElement;
+  const keep=af&&af.id==='ain'?{v:af.value,s:af.selectionStart,e:af.selectionEnd}:null;
   if(FV!==S.v){FV=S.v;FT0=Date.now()}
   if(S.phase==='lobby'){
     const two=S.players.length>=2;
@@ -171,13 +208,17 @@ function render(){
   ${S.over?`<button class="big" id="rm">Play again</button>`:''}
   <p class="msg err" id="err"></p><p class="small">Room ${S.code}</p><button class="link" id="hm">Leave game / Home</button>`;
   $('#hm').onclick=goHome;
-  if($('#bz'))$('#bz').onclick=()=>act('buzz');
+  tap('#bz',()=>{
+    const b=$('#bz');if(b&&!b.disabled){b.disabled=true;b.textContent='Buzzing…'}
+    act('buzz').then(()=>{const x=$('#bz');if(x&&x.disabled&&S&&S.buzzer===null&&!S.done){x.disabled=!!S.tried[S.me];x.textContent=S.tried[S.me]?'Locked this round':'BUZZ!'}})
+  },400);
   if($('#nx'))$('#nx').onclick=()=>act('next');
   if($('#rm'))$('#rm').onclick=()=>act('rematch');
   if(S.over)confetti();
   tick();armExpiry();
   const inp=$('#ain');
   if(inp){
+    if(keep&&keep.v){inp.value=keep.v;try{inp.setSelectionRange(keep.s,keep.e)}catch(e){}}
     inp.focus();
     const sug=$('#sug');let hi=-1,items=[];
     const paint=()=>{
@@ -194,8 +235,9 @@ function render(){
       else if(e.key==='Enter'){e.preventDefault();submit(hi>=0?items[hi].t:undefined)}
       else if(e.key==='Escape'){sug.hidden=true}
     });
-    $('#sub').onclick=()=>submit();
+    tap('#sub',()=>submit(),400);
     inp.addEventListener('blur',()=>setTimeout(()=>{if(sug)sug.hidden=true},150));
+    if(inp.value)paint();
   }
 }
 let LEFT0=0,LEFTAT=0,BLK='',BLT0=0;
@@ -215,6 +257,14 @@ function confetti(){const c=$('#c'),x=c.getContext('2d');c.width=innerWidth;c.he
   const P=Array.from({length:160},()=>({x:Math.random()*c.width,y:-Math.random()*c.height,v:2+Math.random()*4,r:3+Math.random()*5,h:Math.random()*360}));
   let f=0;(function t(){x.clearRect(0,0,c.width,c.height);P.forEach(p=>{p.y+=p.v;x.fillStyle=`hsl(${p.h},90%,60%)`;x.fillRect(p.x,p.y,p.r,p.r*1.6)});if(f++<260)requestAnimationFrame(t);else x.clearRect(0,0,c.width,c.height)})()}
 init();
+
+// Phones freeze timers and drop sockets when the screen locks or the app is backgrounded.
+// On the way back, rebuild the stream and read the room at once instead of waiting for a timer.
+['visibilitychange','pageshow','focus'].forEach(ev=>addEventListener(ev,()=>{
+  if(!ME||!S||document.visibilityState==='hidden')return;
+  rt();resync();
+}));
+addEventListener('online',()=>{if(ME&&S){rt();resync()}});
 
 /* Sound effects (WebAudio, no files) */
 let AC=null,SFXV=-1,SFXROOM='',LOCALBUZZ=0;
