@@ -59,7 +59,7 @@ function home(prefill,mode){
   <p class="msg">Pick a game to create a room.</p>`;
   const create=mode?`<label>Your name</label><input id="nm" maxlength="20" placeholder="Your name" value="${esc(localStorage.getItem('ttbname')||'')}">
   <div class="card"><label>First to (points)</label><input id="goal" type="number" value="5" min="1" max="20">
-  ${mode==='movie'?`<label>Movie years (from - to)</label><div style="display:flex;gap:8px"><input id="yf" type="number" value="${YMIN}" min="${YMIN}" max="${YMAX}"><input id="yt" type="number" value="${YMAX}" min="${YMIN}" max="${YMAX}"></div>`:''}
+  ${mode==='movie'||mode==='english'?`<label>${mode==='english'?'Title years (from - to)':'Movie years (from - to)'}</label><div style="display:flex;gap:8px"><input id="yf" type="number" value="${YMIN}" min="${YMIN}" max="${YMAX}"><input id="yt" type="number" value="${YMAX}" min="${YMIN}" max="${YMAX}"></div><p class="small" style="margin:6px 0 0">${mode==='english'?'Titles in the deck run 1951 to 2023. Only films released in the range you pick are served.':'Movies from the pool, in the range you pick.'}</p>`:''}
   <button class="big" id="cr">Create room</button></div>`
   :`<label>Your name</label><input id="nm" maxlength="20" placeholder="Your name" value="${esc(localStorage.getItem('ttbname')||'')}">`;
   app.innerHTML=top+`
@@ -146,7 +146,7 @@ function render(){
   if(S.phase==='lobby'){
     const two=S.players.length>=2;
     app.innerHTML=`<p class="msg">Room code</p><div class="code">${S.code}</div>
-    <p class="small">${(MODES[S.mode]||MODES.blur).ic} ${(MODES[S.mode]||MODES.blur).name}${S.mode==='movie'?` · Movies from ${S.yf>1900?S.yf:YMIN} to ${S.yt<2100?S.yt:YMAX}`:''}: ${S.n} ${isFace(S.mode)?'faces':'movies'}</p>
+    <p class="small">${(MODES[S.mode]||MODES.blur).ic} ${(MODES[S.mode]||MODES.blur).name}${(S.mode==='movie'||S.mode==='english')?` · ${S.mode==='english'?'Titles':'Movies'} from ${S.yf>1900?S.yf:YMIN} to ${S.yt<2100?S.yt:YMAX}`:''}: ${S.n} ${S.mode==='english'?'titles':isFace(S.mode)?'faces':'movies'}</p>
     <p class="msg">${two?`${esc(S.players[1])} joined!`:'Share this link or code with your friend. Waiting for them to join…'}</p>
     <button class="big" id="sh">Share invite link</button>
     <p class="small" id="lk">${esc(link())}</p>
