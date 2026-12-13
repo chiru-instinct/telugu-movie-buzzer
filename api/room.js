@@ -173,11 +173,18 @@ module.exports=async(req,res)=>{
       const pid=rid(16);
       const goal=Math.min(20,Math.max(1,parseInt(b.goal)||5));
       let yf=parseInt(b.yf),yt=parseInt(b.yt);if(!(yf>=1900&&yf<=2100))yf=1900;if(!(yt>=1900&&yt<=2100))yt=2100;if(yf>yt){const t=yf;yf=yt;yt=t}
-      if(!Q.some(q=>+q.year>=yf&&+q.year<=yt))return res.status(400).json({error:'No movies in that year range'});
       const mode=['blur','crop','jumble','english'].includes(b.mode)?b.mode:'movie';
+      // English-title mode filters its own deck by year, so check that deck's range, not the movie pool's.
+      if(mode==='english'){
+        const inE=E.filter(x=>+x.year>=yf&&+x.year<=yt);
+        if(!inE.length){
+          const ys=E.map(x=>+x.year).filter(Boolean),lo=Math.min.apply(null,ys),hi=Math.max.apply(null,ys);
+          return res.status(400).json({error:'No English-title movies between '+yf+' and '+yt+'. The deck covers '+lo+' to '+hi+' - widen the range.'});
+        }
+      }else if(!Q.some(q=>+q.year>=yf&&+q.year<=yt))return res.status(400).json({error:'No movies in that year range'});
       let n=Q.filter(q=>+q.year>=yf&&+q.year<=yt).length;
       if(mode==='jumble')n=(await jumbleDeck()).length;
-      if(mode==='english')n=E.length;
+      if(mode==='english')n=E.filter(x=>+x.year>=yf&&+x.year<=yt).length;
       const s={v:1,mode,code,phase:'lobby',players:[{id:pid,name:name||'Player 1'}],goal,yf,yt,n,sc:[0,0],deck:[],i:0,buzzer:null,buzzAt:0,tried:[false,false],done:false,over:false,ev:null};
       await r(['SET',key(code),JSON.stringify(s),'EX',TTL]);
       return res.json({pid,state:view(s,0)});
@@ -227,7 +234,7 @@ module.exports=async(req,res)=>{
         if(a==='start'&&me!==0)return{status:403,error:'Only the host can start'};
         if(a==='start'&&s.phase!=='lobby')return{state:view(s,me)};
         if(a==='rematch'&&!s.over)return{state:view(s,me)};
-        s.openAt=0;s.phase='play';s.sc=[0,0];if(s.mode==='jumble'){s.deck=shuffle(await jumbleDeck())}else if(s.mode==='english'){s.deck=shuffle(E.map((x,k)=>k))}else{s.deck=shuffle(Q.filter(q=>+q.year>=(s.yf||1900)&&+q.year<=(s.yt||2100)).map(q=>q.id));if(!s.deck.length)s.deck=shuffle(Q.map(q=>q.id))}s.i=0;s.used=[];if(FACE(s.mode))s.cur=await popLead(s);else if(s.mode==='jumble'){setJumble(s);s.n=s.deck.length}else if(s.mode==='english'){setEnglish(s);s.n=s.deck.length}s.el=0;s.run=Date.now();s.buzzer=null;s.tried=[false,false];s.done=false;s.over=false;s.ev=null;
+        s.openAt=0;s.phase='play';s.sc=[0,0];if(s.mode==='jumble'){s.deck=shuffle(await jumbleDeck())}else if(s.mode==='english'){s.deck=shuffle(E.map((x,k)=>k).filter(k=>+E[k].year>=(s.yf||1900)&&+E[k].year<=(s.yt||2100)));if(!s.deck.length)s.deck=shuffle(E.map((x,k)=>k))}else{s.deck=shuffle(Q.filter(q=>+q.year>=(s.yf||1900)&&+q.year<=(s.yt||2100)).map(q=>q.id));if(!s.deck.length)s.deck=shuffle(Q.map(q=>q.id))}s.i=0;s.used=[];if(FACE(s.mode))s.cur=await popLead(s);else if(s.mode==='jumble'){setJumble(s);s.n=s.deck.length}else if(s.mode==='english'){setEnglish(s);s.n=s.deck.length}s.el=0;s.run=Date.now();s.buzzer=null;s.tried=[false,false];s.done=false;s.over=false;s.ev=null;
       }else if(s.phase!=='play')return{status:409,error:'Game has not started'};
       else{
         lazy(s);
