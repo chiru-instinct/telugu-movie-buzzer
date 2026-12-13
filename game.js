@@ -25,7 +25,7 @@ function rememberEnglish(id){
 const NT=new Map();
 const IMGF='https://image.tmdb.org/t/p/h632';
 let MODE='movie',ACT={},ACTN=[];
-const MODES={movie:{ic:'🎬',name:'Guess the Movie',d:'4 actors, name the film'},blur:{ic:'🌫️',name:'Blurred Face',d:'Photo clears slowly, name the star'},english:{ic:'🔤',name:'English Title',d:'English meaning, name the Telugu film'},song:{ic:'🎵',name:'Guess the Song',d:'30 second clip, name the film'},stopwatch:{ic:'⏱️',name:'Stopwatch Guess',d:'Hidden timer stops at random, guess the time'}};
+const MODES={movie:{ic:'🎬',name:'Guess the Movie',d:'4 actors, name the film'},blur:{ic:'🌫️',name:'Blurred Face',d:'Photo clears slowly, name the star'},english:{ic:'🔤',name:'English Title',d:'English meaning, name the Telugu film'},stopwatch:{ic:'⏱️',name:'Stopwatch Guess',d:'Hidden timer stops at random, guess the time'}};
 const isFace=m=>m==='blur'||m==='crop'; // normalized -> display title
 async function init(){
   Q=window.QUESTIONS;
@@ -37,7 +37,7 @@ async function init(){
   const pm=path.match(/^\/r\/([a-z]{4})$/);
   const h=(pm?pm[1]:(location.hash||'')).replace(/[^A-Za-z]/g,'').toUpperCase();
   const sv=JSON.parse(localStorage.getItem('ttb')||'null');
-  const nm_=path.match(/^\/new\/(movie|blur|english|song|stopwatch)$/);
+  const nm_=path.match(/^\/new\/(movie|blur|english|stopwatch)$/);
   if(nm_){home('',nm_[1]);return}
   if(path==='/home'||path==='/new'){home('');return}
   if(sv&&(!h||h===sv.code)){ME=sv;start()}else home(h);
@@ -69,7 +69,7 @@ async function api(body,ms){
   finally{if(t)clearTimeout(t)}
 }
 function goHome(){stop();S=null;ME=null;localStorage.removeItem('ttb');history.pushState(null,'','/home');home('')}
-addEventListener('popstate',()=>{const p=location.pathname.replace(/\/+$/,'').toLowerCase(),m=p.match(/^\/new\/(movie|blur|english|song|stopwatch)$/);if(m||p==='/home'||p==='/new'){stop();S=null;ME=null;localStorage.removeItem('ttb');home('',m?m[1]:null)}});
+addEventListener('popstate',()=>{const p=location.pathname.replace(/\/+$/,'').toLowerCase(),m=p.match(/^\/new\/(movie|blur|english|stopwatch)$/);if(m||p==='/home'||p==='/new'){stop();S=null;ME=null;localStorage.removeItem('ttb');home('',m?m[1]:null)}});
 function home(prefill,mode){
   stop();S=null;ME=null;localStorage.removeItem('ttb');
   if(mode&&!MODES[mode])mode=null;
@@ -270,14 +270,8 @@ function renderSW(){
   }
   if(S.over&&winners.indexOf(me)>=0)confetti();
 }
-function songHtml(){
-  // The clip is streamed through our own endpoint, so the phone never sees the track or artist name.
-  const u=S.song?'/api/song?c='+encodeURIComponent(S.code)+'&i='+(S.round??0):'';
-  return `<div class="song"><audio id="sa" controls preload="metadata" src="${esc(u)}"></audio><p class="small">30 second clip · name the film</p>${S.done&&S.song&&S.song.track?`<p class="msg">Song: ${esc(S.song.track)}</p>`:''}</div>`;
-}
 function render(){
   if(!S)return;
-  const auEl=$('#sa');const AUSTATE=auEl?{t:auEl.currentTime,playing:!auEl.paused}:null;
   const af=document.activeElement;
   const keep=af&&af.id==='ain'?{v:af.value,s:af.selectionStart,e:af.selectionEnd}:null;
   if(FV!==S.v){FV=S.v;FT0=Date.now()}
@@ -297,7 +291,7 @@ function render(){
     return;
   }
   if(S.mode==='stopwatch'){renderSW();return}
-  const q=(isFace(S.mode)||S.mode==='jumble'||S.mode==='english'||S.mode==='song')?null:QM[S.qid];
+  const q=(isFace(S.mode)||S.mode==='jumble'||S.mode==='english')?null:QM[S.qid];
   if(S.mode==='english')rememberEnglish(S.qid);
   const doneWithEnglish=S.mode==='english'&&S.over&&S.englishRemaining===0;
   const msg=evText();
@@ -305,7 +299,7 @@ function render(){
   const fz=S.buzzer!==null;
   const blurSeconds=((S.el||0)+(fz?0:Date.now()-FT0))/1000;
   app.innerHTML=`${scoreHtml()}
-  ${S.mode==='jumble'?`<div class="jum">${esc((S.jb||'').split('').join(' '))}</div>`:S.mode==='english'?`<div class="enclue"><small>English meaning of the title</small><b>${esc(S.clue||'')}</b></div>`:S.mode==='song'?songHtml():isFace(S.mode)?faceHtml():'<div class="photos">'}${(q?q.actors:[]).map((a,i)=>`<div style="background-image:url(${IMG}${a.photo})">${i===0&&!S.done?`<i class="bl" style="animation-delay:-${blurSeconds.toFixed(2)}s;${fz?'animation-play-state:paused':''}"></i>`:''}${S.done?`<span>${esc(a.name)}</span>`:''}</div>`).join('')}${(isFace(S.mode)||S.mode==='jumble'||S.mode==='english'||S.mode==='song')?'':'</div>'}
+  ${S.mode==='jumble'?`<div class="jum">${esc((S.jb||'').split('').join(' '))}</div>`:S.mode==='english'?`<div class="enclue"><small>English meaning of the title</small><b>${esc(S.clue||'')}</b></div>`:isFace(S.mode)?faceHtml():'<div class="photos">'}${(q?q.actors:[]).map((a,i)=>`<div style="background-image:url(${IMG}${a.photo})">${i===0&&!S.done?`<i class="bl" style="animation-delay:-${blurSeconds.toFixed(2)}s;${fz?'animation-play-state:paused':''}"></i>`:''}${S.done?`<span>${esc(a.name)}</span>`:''}</div>`).join('')}${(isFace(S.mode)||S.mode==='jumble'||S.mode==='english')?'':'</div>'}
   <div class="msg" id="msg" role="status">${msg}</div>${S.exhausted?`<p class="msg">${endText()}</p>`:''}<div class="msg small" id="cdn"></div>
   ${S.buzzer===null&&!S.done?`<div class="buzz"><button id="bz" ${S.tried[S.me]?'disabled':''}>${S.tried[S.me]?'Locked this round':'BUZZ!'}</button></div>`:''}
   ${mine?`<div class="ans"><input id="ain" placeholder="${isFace(S.mode)?'Type the actor name…':'Type the movie name…'}" autocomplete="off" autocapitalize="words" enterkeyhint="go"><ul class="sugg" id="sug" hidden></ul><button class="go" id="sub">Answer</button></div>`:''}
@@ -345,7 +339,6 @@ function render(){
     inp.addEventListener('blur',()=>setTimeout(()=>{if(sug)sug.hidden=true},150));
     if(inp.value)paint();
   }
-  if(S.mode==='song'&&AUSTATE){const a=$('#sa');if(a){a.currentTime=AUSTATE.t;if(AUSTATE.playing)a.play().catch(()=>{})}}
 }
 let LEFT0=0,LEFTAT=0;
 function armExpiry(){clearTimeout(TO);if(!S||S.phase!=='play'||S.done)return;const ms=S.buzzer!==null?S.left:S.oleft;if(ms>0)TO=setTimeout(()=>poll(),ms+150)}
