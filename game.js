@@ -25,7 +25,7 @@ function rememberEnglish(id){
 const NT=new Map();
 const IMGF='https://image.tmdb.org/t/p/h632';
 let MODE='movie',ACT={},ACTN=[];
-const MODES={movie:{ic:'🎬',name:'Guess the Movie',d:'4 actors, name the film'},blur:{ic:'🌫️',name:'Blurred Face',d:'Photo clears slowly, name the star'},jumble:{ic:'🔀',name:'Jumbled Movie',d:'Scrambled letters, name the film'},english:{ic:'🔤',name:'English Title',d:'English meaning, name the Telugu film'}};
+const MODES={movie:{ic:'🎬',name:'Guess the Movie',d:'4 actors, name the film'},blur:{ic:'🌫️',name:'Blurred Face',d:'Photo clears slowly, name the star'},jumble:{ic:'🔀',name:'Jumbled Movie',d:'Scrambled letters, name the film'},english:{ic:'🔤',name:'English Title',d:'English meaning, name the Telugu film'},stopwatch:{ic:'⏱️',name:'Stopwatch Guess',d:'Hidden timer stops at random, guess the time'}};
 const isFace=m=>m==='blur'||m==='crop'; // normalized -> display title
 async function init(){
   Q=window.QUESTIONS;
@@ -37,7 +37,7 @@ async function init(){
   const pm=path.match(/^\/r\/([a-z]{4})$/);
   const h=(pm?pm[1]:(location.hash||'')).replace(/[^A-Za-z]/g,'').toUpperCase();
   const sv=JSON.parse(localStorage.getItem('ttb')||'null');
-  const nm_=path.match(/^\/new\/(movie|blur|jumble|english)$/);
+  const nm_=path.match(/^\/new\/(movie|blur|jumble|english|stopwatch)$/);
   if(nm_){home('',nm_[1]);return}
   if(path==='/home'||path==='/new'){home('');return}
   if(sv&&(!h||h===sv.code)){ME=sv;start()}else home(h);
@@ -69,7 +69,7 @@ async function api(body,ms){
   finally{if(t)clearTimeout(t)}
 }
 function goHome(){stop();S=null;ME=null;localStorage.removeItem('ttb');history.pushState(null,'','/home');home('')}
-addEventListener('popstate',()=>{const p=location.pathname.replace(/\/+$/,'').toLowerCase(),m=p.match(/^\/new\/(movie|blur|jumble|english)$/);if(m||p==='/home'||p==='/new'){stop();S=null;ME=null;localStorage.removeItem('ttb');home('',m?m[1]:null)}});
+addEventListener('popstate',()=>{const p=location.pathname.replace(/\/+$/,'').toLowerCase(),m=p.match(/^\/new\/(movie|blur|jumble|english|stopwatch)$/);if(m||p==='/home'||p==='/new'){stop();S=null;ME=null;localStorage.removeItem('ttb');home('',m?m[1]:null)}});
 function home(prefill,mode){
   stop();S=null;ME=null;localStorage.removeItem('ttb');
   if(mode&&!MODES[mode])mode=null;
@@ -84,7 +84,7 @@ function home(prefill,mode){
   <button class="big" id="cr">Create room</button></div>`
   :`<label>Your name</label><input id="nm" maxlength="20" placeholder="Your name" value="${esc(localStorage.getItem('ttbname')||'')}">`;
   app.innerHTML=top+`
-  <p class="msg">Play solo or with up to 6 players, each on their own device. First to buzz types the answer.</p>
+  <p class="msg">${MODE==='stopwatch'?'Play solo or with up to 6 players, each on their own device. The host starts a hidden timer and the closest guess wins the point.':'Play solo or with up to 6 players, each on their own device. First to buzz types the answer.'}</p>
   `+create+`
   <div class="card"><label>Room code</label><input id="cd" maxlength="4" placeholder="ABCD" value="${esc(prefill||'')}" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:6px;text-align:center">
   <button class="big alt" id="jn">Join room</button></div>
@@ -154,7 +154,10 @@ async function poll(first){
   if(!ME||gen!==POLLGEN||seq!==POLLSEQ)return;
   // A stream that has gone quiet for longer than Firebase's 30s keep-alive is treated as dead and rebuilt.
   if(RTOK&&RTL&&Date.now()-RTL>45000){RTOK=false;rt()}
-  POLL=setTimeout(poll,RTOK?4000:(S&&S.phase==='play'?900:1500));
+  // Stopwatch rounds need a fast poll: the server stops the timer with no write to push, so the
+  // stop is only seen on the next read. A live Firebase stream still leaves the stop unpushed.
+  const swFast=S&&S.mode==='stopwatch'&&S.sw&&S.sw.phase==='run';
+  POLL=setTimeout(poll,swFast?450:(RTOK?4000:(S&&S.phase==='play'?900:1500)));
 }
 async function act(action,extra){
   if(!ME)return;
@@ -199,6 +202,64 @@ function faceHtml(){
   const d=el?`style="animation-delay:-${e.toFixed(2)}s;${fz?'animation-play-state:paused':''}"`:'';
   return `<div class="face"><img class="${el}" ${d} src="${IMGF}${ph}" alt="">${S.done?`<span>${esc(S.reveal?S.reveal.title:'')}</span>`:''}</div>`;
 }
+/* Stopwatch mode: the host starts a hidden timer, the server stops it at a random moment,
+   everyone guesses how long it ran, and the closest guess takes the point. */
+let SWR=-1,SWV=10000,SWA=null,SWPH='';
+const sec1=x=>(x/1000).toFixed(1);
+function swValue(){if(SWR!==S.round){SWR=S.round;SWV=10000}return SWV}
+function renderSW(){
+  const w=S.sw||{},ph=w.phase||'idle',me=S.me,rows=w.rows||[],winners=w.winners||[];
+  if(SWR!==S.round){SWR=S.round;SWV=10000;SWA=null}
+  if(ph!==SWPH){
+    if(ph==='run')sfx('go');
+    else if(ph==='guess'&&SWPH==='run'){sfx('halt');SWA=Math.random()*360}
+    SWPH=ph;
+  }
+  const hand=ph==='run'?'':`transform:rotate(${(SWA||0).toFixed(0)}deg)`;
+  const top=Math.max.apply(null,S.sc),lead=S.players.filter((_,i)=>S.sc[i]===top).map(esc).join(' & ');
+  const head=ph==='idle'?(me===0?'Everyone ready? Start it and let it run.':'Waiting for the host to start…')
+    :ph==='run'?'Running. No numbers, no hints. Just watch it stop.'
+    :ph==='guess'?'Stopped. How long did it run? Closest guess takes the point.'
+    :'The hidden timer ran for';
+  let body='';
+  if(ph==='idle'){
+    if(me===0)body='<button class="big go2" id="sws">Start stopwatch</button>';
+  }else if(ph==='guess'){
+    body=w.mine===null
+      ?`<div class="guess"><div class="gval" id="gv">${sec1(swValue())}s</div>
+        <div class="grow"><button class="gb" id="g-m1">-1s</button><button class="gb" id="g-m">-0.1</button><button class="gb" id="g-p">+0.1</button><button class="gb" id="g-p1">+1s</button></div>
+        <button class="go" id="gok">Lock in ${sec1(swValue())}s</button></div>`
+      :`<p class="msg">Locked at <b>${sec1(w.mine)}s</b>. ${w.count}/${w.players} in.</p>`;
+  }else if(ph==='done'){
+    body=`<div class="swres"><div class="swbig">${sec1(w.answer)}s</div><ul class="swlist">${rows.map((r,i)=>`<li class="${winners.indexOf(i)>=0?'win':''}"><span>${esc(r.name)}${i===me?' (you)':''}</span><b>${r.guess===null?'no guess':sec1(r.guess)+'s'}</b><small>${r.diff===null?'':r.diff===0?'exact':(r.guess>w.answer?'+':'-')+sec1(r.diff)+'s'}</small></li>`).join('')}</ul></div>
+      ${S.over?`<p class="msg">🏆 ${lead} ${S.players.length>1?'win':'wins'} with ${top} ${top===1?'point':'points'}.</p><button class="big" id="rm">Play again</button>`:'<button class="big" id="nx">Next round</button>'}`;
+  }
+  app.innerHTML=`${scoreHtml()}
+  <div class="dial${ph==='run'?' go':''}${ph==='guess'||ph==='done'?' halt':''}"><i style="${hand}"></i><b></b></div>
+  <p class="msg" id="msg" role="status">${head}</p>
+  ${body}
+  ${ph==='guess'?'<p class="msg small" id="cdn"></p>':''}
+  <p class="msg err" id="err"></p><p class="small">Room ${S.code}</p><button class="link" id="hm">Leave game / Home</button>`;
+  $('#hm').onclick=goHome;
+  if($('#sws'))tap('#sws',()=>{const b=$('#sws');b.disabled=true;b.textContent='Starting…';act('swstart')});
+  if($('#gok')){
+    const set=()=>{SWV=Math.max(0,Math.min(60000,Math.round(SWV/100)*100));$('#gv').textContent=sec1(SWV)+'s';$('#gok').textContent='Lock in '+sec1(SWV)+'s'};
+    $('#g-m1').onclick=()=>{SWV-=1000;set()};
+    $('#g-m').onclick=()=>{SWV-=100;set()};
+    $('#g-p').onclick=()=>{SWV+=100;set()};
+    $('#g-p1').onclick=()=>{SWV+=1000;set()};
+    $('#gok').onclick=()=>{const b=$('#gok');b.disabled=true;b.textContent='Locking…';act('swguess',{ms:SWV})};
+  }
+  if($('#nx'))tap('#nx',()=>act('next'));
+  if($('#rm'))tap('#rm',()=>act('rematch'));
+  clearInterval(CD);CD=null;
+  if(ph==='guess'&&$('#cdn')){
+    const at=Date.now(),left=w.guessLeft||0;
+    const f=()=>{const e=$('#cdn');if(!e){clearInterval(CD);return}e.textContent=Math.max(0,Math.ceil((left-(Date.now()-at))/1000))+'s to guess'};
+    f();CD=setInterval(f,500);
+  }
+  if(S.over&&winners.indexOf(me)>=0)confetti();
+}
 function render(){
   if(!S)return;
   const af=document.activeElement;
@@ -207,7 +268,7 @@ function render(){
   if(S.phase==='lobby'){
     const count=S.players.length,cap=S.cap||2;
     app.innerHTML=`<p class="msg">Room code</p><div class="code">${S.code}</div>
-    <p class="small">${(MODES[S.mode]||MODES.blur).ic} ${(MODES[S.mode]||MODES.blur).name}${(S.mode==='movie'||S.mode==='english')?` · ${S.mode==='english'?'Titles':'Movies'} from ${S.yf>1900?S.yf:YMIN} to ${S.yt<2100?S.yt:YMAX}`:''}: ${S.n} ${S.mode==='english'?'titles':isFace(S.mode)?'faces':'movies'}</p>
+    <p class="small">${(MODES[S.mode]||MODES.blur).ic} ${(MODES[S.mode]||MODES.blur).name}${(S.mode==='movie'||S.mode==='english')?` · ${S.mode==='english'?'Titles':'Movies'} from ${S.yf>1900?S.yf:YMIN} to ${S.yt<2100?S.yt:YMAX}`:''}: ${S.mode==='stopwatch'?`hidden stopwatch · first to ${S.goal} points`:`${S.n} ${S.mode==='english'?'titles':isFace(S.mode)?'faces':'movies'}`}</p>
     <p class="msg">${count}/${cap} players joined. ${count<cap?'Share the link or code to invite friends.':'Room is full.'}</p>
     <button class="big" id="sh">Share invite link</button>
     <p class="small" id="lk">${esc(link())}</p>
@@ -219,6 +280,7 @@ function render(){
     $('#lv').onclick=goHome;
     return;
   }
+  if(S.mode==='stopwatch'){renderSW();return}
   const q=(isFace(S.mode)||S.mode==='jumble'||S.mode==='english')?null:QM[S.qid];
   if(S.mode==='english')rememberEnglish(S.qid);
   const doneWithEnglish=S.mode==='english'&&S.over&&S.englishRemaining===0;
@@ -304,6 +366,8 @@ function sfx(k){
   else if(k==='right'){[523,659,784,1047].forEach((f,i)=>tone(f,i*0.1,0.22,'triangle',0.3))}
   else if(k==='wrong'){tone(220,0,0.3,'sawtooth',0.3,110);tone(165,0.28,0.4,'sawtooth',0.3,70)}
   else if(k==='timeout'){tone(300,0,0.25,'square',0.2,150)}
+  else if(k==='go'){tone(520,0,0.12,'triangle',0.22);tone(780,0.1,0.16,'triangle',0.2)}
+  else if(k==='halt'){tone(240,0,0.22,'square',0.22,110)}
 }
 document.addEventListener('pointerdown',ac,{once:true});
 document.addEventListener('pointerdown',e=>{if(e.target&&e.target.id==='bz'&&!e.target.disabled){LOCALBUZZ=Date.now();sfx('buzz')}},true);
