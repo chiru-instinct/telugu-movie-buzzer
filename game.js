@@ -90,7 +90,7 @@ function home(prefill,mode){
     if(j.error){pending=false;jn.disabled=false;if(cr)cr.disabled=false;$('#err').textContent=j.error;return}
     ME={code:j.state.code,pid:j.pid};save();history.pushState(null,'','/r/'+ME.code);start();
   }
-  if(cr)cr.onclick=()=>enter({action:'create',multiplayer:true,mode:MODE,name:nm()||'Player 1',goal:$('#goal').value,yf:$('#yf')?$('#yf').value:YMIN,yt:$('#yt')?$('#yt').value:YMAX});
+  if(cr)cr.onclick=()=>enter({action:'create',multiplayer:true,buzzWindows:true,mode:MODE,name:nm()||'Player 1',goal:$('#goal').value,yf:$('#yf')?$('#yf').value:YMIN,yt:$('#yt')?$('#yt').value:YMAX});
   jn.onclick=()=>enter({action:'join',code:$('#cd').value,name:nm()});
   document.querySelectorAll('.gt[data-m]').forEach(b=>b.onclick=()=>{history.pushState(null,'','/new/'+b.dataset.m);home('',b.dataset.m)});
   if($('#bk'))$('#bk').onclick=e=>{e.preventDefault();history.pushState(null,'','/home');home('')};
@@ -151,8 +151,9 @@ async function act(action,extra){
   if(!ME)return;
   const player=ME,round=S?.round??S?.i;
   const body={action,code:ME.code,pid:ME.pid,i:S&&S.i,...extra};
+  if(action==='buzz')body.buzzWindow=S?.buzzWindow;
   let j=await api(body,action==='start'||action==='rematch'||action==='next'?17000:undefined);
-  if(j.error&&(j.net||j.status===503)){await new Promise(z=>setTimeout(z,220));if(ME!==player||(S?.round??S?.i)!==round)return;j=await api(body)}
+  if(j.error&&(j.net||j.status===503)){await new Promise(z=>setTimeout(z,220));if(ME!==player||(S?.round??S?.i)!==round||(action==='buzz'&&S?.buzzWindow!==body.buzzWindow))return;j=await api(body)}
   if(ME!==player)return;
   if(j.state){
     if(j.state.v>LASTV){LASTV=j.state.v;S=j.state;render()}
