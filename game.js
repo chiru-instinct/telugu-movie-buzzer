@@ -2,13 +2,13 @@ const IMG='https://image.tmdb.org/t/p/w185';
 let RTOK=false,FV=-1,FT0=0;
 let Q=[],TITLES=[],S=null,QM={},ME=null,POLL=null,LASTV=-1,CD=null;
 const $=s=>document.querySelector(s),app=$('#app');
-// One tap fires once: pointerdown for phones, click as the fallback, plus a short guard so a
-// re-render between touch-down and touch-up can neither double-fire nor swallow the tap.
-const LASTTAP={};
-function tap(sel,fn,ms){
+// Fire on touch-down; keyboard activation and browsers without Pointer Events use click.
+// A new buzzer may open moments after a wrong answer, so don't debounce across states.
+function tap(sel,fn){
   const el=$(sel);if(!el)return;
-  const f=()=>{const t=Date.now();if(t-(LASTTAP[sel]||0)<(ms||500))return;LASTTAP[sel]=t;fn()};
-  el.onpointerdown=f;el.onclick=f;
+  const pointer=typeof PointerEvent!=='undefined';
+  if(pointer)el.onpointerdown=e=>{if(e.isPrimary&&e.button===0&&!el.disabled)fn()};
+  el.onclick=e=>{if((!pointer||e.detail===0)&&!el.disabled)fn()};
 }
 const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
 const norm=s=>(s||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
@@ -65,7 +65,6 @@ function home(prefill,mode){
   stop();S=null;ME=null;localStorage.removeItem('ttb');
   if(mode&&!MODES[mode])mode=null;
   if(mode)MODE=mode;
-  const join=`<div class="card"><label>Room code</label>`;
   const top=mode?`<p class="msg"><a href="/home" id="bk" style="color:inherit">&larr; All games</a></p>
   <div class="gg"><button class="gt sel" disabled><span>${MODES[mode].ic}</span><b>${MODES[mode].name}</b><small>${MODES[mode].d}</small></button></div>`
   :`<div class="gg">${Object.keys(MODES).map(k=>`<button class="gt" data-m="${k}"><span>${MODES[k].ic}</span><b>${MODES[k].name}</b><small>${MODES[k].d}</small></button>`).join('')}</div>
@@ -76,35 +75,43 @@ function home(prefill,mode){
   <button class="big" id="cr">Create room</button></div>`
   :`<label>Your name</label><input id="nm" maxlength="20" placeholder="Your name" value="${esc(localStorage.getItem('ttbname')||'')}">`;
   app.innerHTML=top+`
-  <p class="msg">Online for 2 players, realtime. Each of you plays on your own phone. First to buzz types the answer.</p>
+  <p class="msg">Play solo or with up to 6 players, each on their own device. First to buzz types the answer.</p>
   `+create+`
   <div class="card"><label>Room code</label><input id="cd" maxlength="4" placeholder="ABCD" value="${esc(prefill||'')}" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:6px;text-align:center">
   <button class="big alt" id="jn">Join room</button></div>
   <p class="msg err" id="err"></p>
   <p class="small">${Q.length} Telugu movies, ${TITLES.length} titles in suggestions. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
   const nm=()=>{const v=$('#nm').value.trim();localStorage.setItem('ttbname',v);return v};
-  if($('#cr'))$('#cr').onclick=async()=>{const j=await api({action:'create',mode:MODE,name:nm()||'Player 1',goal:$('#goal').value,yf:$('#yf')?$('#yf').value:YMIN,yt:$('#yt')?$('#yt').value:YMAX});if(j.error)return $('#err').textContent=j.error;ME={code:j.state.code,pid:j.pid};save();history.pushState(null,'','/r/'+ME.code);start()};
-  $('#jn').onclick=async()=>{const j=await api({action:'join',code:$('#cd').value,name:nm()||'Player 2'});if(j.error)return $('#err').textContent=j.error;ME={code:j.state.code,pid:j.pid};save();history.pushState(null,'','/r/'+ME.code);start()};
+  const cr=$('#cr'),jn=$('#jn');let pending=false;
+  async function enter(body){
+    if(pending)return;pending=true;jn.disabled=true;if(cr)cr.disabled=true;$('#err').textContent='';
+    const j=await api(body);
+    if(!jn.isConnected)return;
+    if(j.error){pending=false;jn.disabled=false;if(cr)cr.disabled=false;$('#err').textContent=j.error;return}
+    ME={code:j.state.code,pid:j.pid};save();history.pushState(null,'','/r/'+ME.code);start();
+  }
+  if(cr)cr.onclick=()=>enter({action:'create',multiplayer:true,mode:MODE,name:nm()||'Player 1',goal:$('#goal').value,yf:$('#yf')?$('#yf').value:YMIN,yt:$('#yt')?$('#yt').value:YMAX});
+  jn.onclick=()=>enter({action:'join',code:$('#cd').value,name:nm()});
   document.querySelectorAll('.gt[data-m]').forEach(b=>b.onclick=()=>{history.pushState(null,'','/new/'+b.dataset.m);home('',b.dataset.m)});
   if($('#bk'))$('#bk').onclick=e=>{e.preventDefault();history.pushState(null,'','/home');home('')};
   if(prefill)$('#nm').focus();
 }
 const save=()=>localStorage.setItem('ttb',JSON.stringify(ME));
-function stop(){POLLGEN++;closeRt();clearTimeout(POLL);POLL=null;clearInterval(CD);CD=null}
-function closeRt(){RTOK=false;clearTimeout(RTT);if(ES){try{ES.close()}catch(e){}ES=null}}
-// Realtime push (Firebase Realtime Database): the server writes every room change, both phones stream it.
+function stop(){POLLGEN++;closeRt();clearTimeout(POLL);POLL=null;clearTimeout(TO);clearInterval(CD);CD=null}
+function closeRt(){RTGEN++;RTOK=false;clearTimeout(RTT);if(ES){try{ES.close()}catch(e){}ES=null}}
+// Realtime push (Firebase Realtime Database): the server writes every room change, all players stream it.
 // Polling is the safety net and it must never stop, so every path through poll() reschedules it.
-let ES=null,TO=null,POLLGEN=0,RTL=0,RTT=null;
+let ES=null,TO=null,POLLGEN=0,RTL=0,RTT=null,RTGEN=0,POLLSEQ=0;
 function rt(){
   if(!ME||typeof EventSource==='undefined')return;
   const code=ME.code;
-  closeRt();RTOK=false;
+  closeRt();RTOK=false;const gen=RTGEN;
   api({action:'token',code,pid:ME.pid}).then(j=>{
-    if(!j||!j.fb||!ME||ME.code!==code)return;
+    if(!j||!j.fb||!ME||ME.code!==code||gen!==RTGEN)return;
     const es=new EventSource(j.fb+'/live/'+code+'.json');ES=es;
     const on=e=>{
       RTL=Date.now();
-      if(!ME||ME.code!==code)return;
+      if(!ME||ME.code!==code||gen!==RTGEN)return;
       let m;try{m=JSON.parse(e.data)}catch(x){return}
       const st=m&&m.path==='/'?m.data:null;
       if(!st||typeof st!=='object')return;
@@ -125,41 +132,44 @@ function start(){stop();LASTV=-1;S=null;poll(true);rt()}
 function resync(){if(!ME)return;clearTimeout(POLL);POLL=null;poll()}
 async function poll(first){
   if(!ME)return;
-  const gen=POLLGEN;
+  const gen=POLLGEN,seq=++POLLSEQ;
+  clearTimeout(POLL);POLL=null;
   let j={};
   try{j=await api({action:'state',code:ME.code,pid:ME.pid,v:LASTV})}catch(e){j={error:'No connection',net:true}}
-  if(!ME||gen!==POLLGEN)return;
+  if(!ME||gen!==POLLGEN||seq!==POLLSEQ)return;
   if(j.error&&(j.status===404||j.status===403)){app.innerHTML='';history.replaceState(null,'','/home');home();const e=$('#err');if(e)e.textContent=j.error;return}
   try{
     if(j.state&&j.state.v>LASTV){LASTV=j.state.v;S=j.state;render()}
-    else if(j.state&&j.state.v===LASTV){S.left=j.state.left;tick()}
+    else if(j.state&&j.state.v===LASTV){S.left=j.state.left;S.oleft=j.state.oleft;tick()}
   }catch(e){}
-  if(!ME||gen!==POLLGEN)return;
+  if(!ME||gen!==POLLGEN||seq!==POLLSEQ)return;
   // A stream that has gone quiet for longer than Firebase's 30s keep-alive is treated as dead and rebuilt.
   if(RTOK&&RTL&&Date.now()-RTL>45000){RTOK=false;rt()}
   POLL=setTimeout(poll,RTOK?4000:(S&&S.phase==='play'?900:1500));
 }
 async function act(action,extra){
   if(!ME)return;
+  const player=ME,round=S?.round??S?.i;
   const body={action,code:ME.code,pid:ME.pid,i:S&&S.i,...extra};
-  let j=await api(body);
-  if(j.error&&(j.net||j.status===503)){await new Promise(z=>setTimeout(z,220));if(!ME)return;j=await api(body)}
-  if(!ME)return;
+  let j=await api(body,action==='start'||action==='rematch'||action==='next'?17000:undefined);
+  if(j.error&&(j.net||j.status===503)){await new Promise(z=>setTimeout(z,220));if(ME!==player||(S?.round??S?.i)!==round)return;j=await api(body)}
+  if(ME!==player)return;
   if(j.state){
     if(j.state.v>LASTV){LASTV=j.state.v;S=j.state;render()}
-    else if(j.state.v===LASTV){S.left=j.state.left;tick()}
+    else if(j.state.v===LASTV){S.left=j.state.left;S.oleft=j.state.oleft;tick()}
     else resync();
   }else if(j.error){const e=$('#err');if(e)e.textContent=j.error;resync()}
 }
 const link=()=>location.origin+'/r/'+ME.code;
 function evText(){
   const e=S.ev;if(!e)return S.phase==='play'?'Buzz first!':'';
-  const w=S.players[e.who],you=e.who===S.me;
+  const w=esc(S.players[e.who]||'A player'),you=e.who===S.me;
   const who=you?'You':w;
+  const next=S.tried[S.me]?'Waiting for the other players…':'You can buzz now!';
   switch(e.t){
     case'buzz':return you?`You buzzed! Type the ${isFace(S.mode)?'name':'movie name'}.`:`${w} buzzed first and is answering…`;
-    case'wrong':return `❌ ${who}: "${esc(e.text)}" is wrong. ${you?S.players[1-S.me]+' can':'You can'} buzz now!`;
-    case'timeout':return `⏱️ ${who} ran out of time. ${you?S.players[1-S.me]+' can':'You can'} buzz now!`;
+    case'wrong':return `❌ ${who}: "${esc(e.text)}" is wrong. ${next}`;
+    case'timeout':return `⏱️ ${who} ran out of time. ${next}`;
     case'right':return `✅ ${you?'You are':w+' is'} right: ${esc(S.reveal.title)} ${S.reveal.year?`(${S.reveal.year})`:''}`;
     case'win':return `🏆 ${you?'YOU WIN':w+' WINS'}! It was ${esc(S.reveal.title)} ${S.reveal.year?`(${S.reveal.year})`:''}`;
     case'none':return `Nobody got it. It was ${esc(S.reveal.title)} ${S.reveal.year?`(${S.reveal.year})`:''}`;
@@ -167,7 +177,11 @@ function evText(){
   return '';
 }
 function scoreHtml(){
-  return `<div class="score">${[0,1].map(i=>`<div class="p ${S.buzzer===i?'on':''} ${S.tried[i]&&!S.done?'lock':''}">${esc(S.players[i]||'Waiting…')}${i===S.me?' (you)':''}<b>${S.sc[i]}/${S.goal}</b></div>`).join('')}</div>`;
+  return `<ul class="score" aria-label="Player scores">${S.players.map((name,i)=>`<li class="p ${S.buzzer===i?'on':''} ${S.tried[i]&&!S.done?'lock':''}"><span>${esc(name)}${i===S.me?' (you)':''}</span><b>${S.sc[i]||0}/${S.goal}</b></li>`).join('')}</ul>`;
+}
+function endText(){
+  const best=Math.max(...S.sc),leaders=S.players.filter((_,i)=>S.sc[i]===best).map(esc);
+  return `No clues left. ${best===0?'No points scored.':leaders.length===1?`${leaders[0]} wins with ${best} ${best===1?'point':'points'}.`:`Tied at ${best}: ${leaders.join(', ')}.`}`;
 }
 function faceHtml(){
   const ph=S.ph||ACT[S.qid]||'';const el=S.done?'':(S.mode==='blur'?'fb':'fc');
@@ -181,27 +195,28 @@ function render(){
   const keep=af&&af.id==='ain'?{v:af.value,s:af.selectionStart,e:af.selectionEnd}:null;
   if(FV!==S.v){FV=S.v;FT0=Date.now()}
   if(S.phase==='lobby'){
-    const two=S.players.length>=2;
+    const count=S.players.length,cap=S.cap||2;
     app.innerHTML=`<p class="msg">Room code</p><div class="code">${S.code}</div>
     <p class="small">${(MODES[S.mode]||MODES.blur).ic} ${(MODES[S.mode]||MODES.blur).name}${(S.mode==='movie'||S.mode==='english')?` · ${S.mode==='english'?'Titles':'Movies'} from ${S.yf>1900?S.yf:YMIN} to ${S.yt<2100?S.yt:YMAX}`:''}: ${S.n} ${S.mode==='english'?'titles':isFace(S.mode)?'faces':'movies'}</p>
-    <p class="msg">${two?`${esc(S.players[1])} joined!`:'Share this link or code with your friend. Waiting for them to join…'}</p>
+    <p class="msg">${count}/${cap} players joined. ${count<cap?'Share the link or code to invite friends.':'Room is full.'}</p>
     <button class="big" id="sh">Share invite link</button>
     <p class="small" id="lk">${esc(link())}</p>
-    <div class="score">${[0,1].map(i=>`<div class="p">${esc(S.players[i]||'Waiting…')}${i===S.me?' (you)':''}</div>`).join('')}</div>
-    ${S.me===0?`<button class="big go2" id="st" ${two?'':'disabled'}>Start game (first to ${S.goal})</button>`:`<p class="msg">${two?'Waiting for the host to start…':''}</p>`}
+    ${scoreHtml()}
+    ${S.me===0?`<button class="big go2" id="st">${count===1?'Start solo':'Start game'} (first to ${S.goal})</button>`:`<p class="msg">Waiting for the host to start…</p>`}
     <p class="msg err" id="err"></p><button class="link" id="lv">Leave room</button>`;
     $('#sh').onclick=async()=>{const t=`Join my Telugu movie quiz! Room ${S.code}: ${link()}`;if(navigator.share){try{await navigator.share({text:t});return}catch(e){}}try{await navigator.clipboard.writeText(t);$('#sh').textContent='Link copied!'}catch(e){}};
-    if($('#st'))$('#st').onclick=()=>act('start');
+    tap('#st',()=>act('start'));
     $('#lv').onclick=goHome;
     return;
   }
   const q=(isFace(S.mode)||S.mode==='jumble'||S.mode==='english')?null:QM[S.qid];
-  if(BLK!==S.qid+'/'+S.i){BLK=S.qid+'/'+S.i;BLT0=Date.now()}
   const msg=evText();
   const mine=S.buzzer===S.me&&!S.done;
+  const fz=S.buzzer!==null;
+  const blurSeconds=((S.el||0)+(fz?0:Date.now()-FT0))/1000;
   app.innerHTML=`${scoreHtml()}
-  ${S.mode==='jumble'?`<div class="jum">${esc((S.jb||'').split('').join(' '))}</div>`:S.mode==='english'?`<div class="enclue"><small>English meaning of the title</small><b>${esc(S.clue||'')}</b></div>`:isFace(S.mode)?faceHtml():'<div class="photos">'}${(q?q.actors:[]).map((a,i)=>`<div style="background-image:url(${IMG}${a.photo})">${i===0&&!S.done?`<i class="bl" style="animation-delay:-${((Date.now()-BLT0)/1000).toFixed(2)}s"></i>`:''}${S.done?`<span>${esc(a.name)}</span>`:''}</div>`).join('')}${(isFace(S.mode)||S.mode==='jumble'||S.mode==='english')?'':'</div>'}
-  <div class="msg" id="msg">${msg}</div><div class="msg small" id="cdn"></div>
+  ${S.mode==='jumble'?`<div class="jum">${esc((S.jb||'').split('').join(' '))}</div>`:S.mode==='english'?`<div class="enclue"><small>English meaning of the title</small><b>${esc(S.clue||'')}</b></div>`:isFace(S.mode)?faceHtml():'<div class="photos">'}${(q?q.actors:[]).map((a,i)=>`<div style="background-image:url(${IMG}${a.photo})">${i===0&&!S.done?`<i class="bl" style="animation-delay:-${blurSeconds.toFixed(2)}s;${fz?'animation-play-state:paused':''}"></i>`:''}${S.done?`<span>${esc(a.name)}</span>`:''}</div>`).join('')}${(isFace(S.mode)||S.mode==='jumble'||S.mode==='english')?'':'</div>'}
+  <div class="msg" id="msg" role="status">${msg}</div>${S.exhausted?`<p class="msg">${endText()}</p>`:''}<div class="msg small" id="cdn"></div>
   ${S.buzzer===null&&!S.done?`<div class="buzz"><button id="bz" ${S.tried[S.me]?'disabled':''}>${S.tried[S.me]?'Locked this round':'BUZZ!'}</button></div>`:''}
   ${mine?`<div class="ans"><input id="ain" placeholder="${isFace(S.mode)?'Type the actor name…':'Type the movie name…'}" autocomplete="off" autocapitalize="words" enterkeyhint="go"><ul class="sugg" id="sug" hidden></ul><button class="go" id="sub">Answer</button></div>`:''}
   ${S.done&&!S.over?`<button class="big" id="nx">Next</button>`:''}
@@ -209,17 +224,18 @@ function render(){
   <p class="msg err" id="err"></p><p class="small">Room ${S.code}</p><button class="link" id="hm">Leave game / Home</button>`;
   $('#hm').onclick=goHome;
   tap('#bz',()=>{
-    const b=$('#bz');if(b&&!b.disabled){b.disabled=true;b.textContent='Buzzing…'}
+    const b=$('#bz');if(!b||b.disabled)return;b.disabled=true;b.textContent='Buzzing…';
     act('buzz').then(()=>{const x=$('#bz');if(x&&x.disabled&&S&&S.buzzer===null&&!S.done){x.disabled=!!S.tried[S.me];x.textContent=S.tried[S.me]?'Locked this round':'BUZZ!'}})
-  },400);
-  if($('#nx'))$('#nx').onclick=()=>act('next');
-  if($('#rm'))$('#rm').onclick=()=>act('rematch');
-  if(S.over)confetti();
+  });
+  tap('#nx',()=>act('next'));
+  tap('#rm',()=>act('rematch'));
+  if(S.ev?.t==='win'&&S.ev.who===S.me)confetti();
   tick();armExpiry();
   const inp=$('#ain');
   if(inp){
-    if(keep&&keep.v){inp.value=keep.v;try{inp.setSelectionRange(keep.s,keep.e)}catch(e){}}
+    if(keep&&keep.v)inp.value=keep.v;
     inp.focus();
+    if(keep&&keep.v)try{inp.setSelectionRange(keep.s,keep.e)}catch(e){}
     const sug=$('#sug');let hi=-1,items=[];
     const paint=()=>{
       items=suggest(inp.value);hi=-1;
@@ -235,17 +251,18 @@ function render(){
       else if(e.key==='Enter'){e.preventDefault();submit(hi>=0?items[hi].t:undefined)}
       else if(e.key==='Escape'){sug.hidden=true}
     });
-    tap('#sub',()=>submit(),400);
+    tap('#sub',()=>submit());
     inp.addEventListener('blur',()=>setTimeout(()=>{if(sug)sug.hidden=true},150));
     if(inp.value)paint();
   }
 }
-let LEFT0=0,LEFTAT=0,BLK='',BLT0=0;
+let LEFT0=0,LEFTAT=0;
 function armExpiry(){clearTimeout(TO);if(!S||S.phase!=='play'||S.done)return;const ms=S.buzzer!==null?S.left:S.oleft;if(ms>0)TO=setTimeout(()=>poll(),ms+150)}
 function tick(){
-  clearInterval(CD);const el=$('#cdn');if(!el||!S||S.done||S.buzzer===null){if(el)el.textContent='';return}
-  LEFT0=S.left;LEFTAT=Date.now();
-  const f=()=>{const e=$('#cdn');if(!e){clearInterval(CD);return}e.textContent=`${Math.max(0,Math.ceil((LEFT0-(Date.now()-LEFTAT))/1000))}s to answer`};
+  clearInterval(CD);const el=$('#cdn');if(!el||!S||S.done||(!S.oleft&&S.buzzer===null)){if(el)el.textContent='';return}
+  const answering=S.buzzer!==null;
+  LEFT0=answering?S.left:S.oleft;LEFTAT=Date.now();
+  const f=()=>{const e=$('#cdn');if(!e){clearInterval(CD);return}e.textContent=`${Math.max(0,Math.ceil((LEFT0-(Date.now()-LEFTAT))/1000))}s to ${answering?'answer':'buzz'}`};
   f();CD=setInterval(f,500);
 }
 addEventListener('keydown',e=>{
