@@ -4,6 +4,9 @@ const TOK=process.env.KV_REST_API_TOKEN||process.env.UPSTASH_REDIS_REST_TOKEN;
 const Q=require('./_q.json');
 const E=require('./_e.json');
 const TTL=6*3600, ANSWER_MS=20000, MAX_PLAYERS=6, LOCK_MS=18000;
+// Stopwatch mode: the server picks how long the hidden stopwatch runs and never sends that number
+// before the reveal, so nobody can read the answer off the page.
+const SW_MIN=5000, SW_MAX=20000, SW_STEP=100, SW_GUESS_MS=20000;
 const TMDB=process.env.TMDB_API_KEY||'';
 const FBU=(process.env.FIREBASE_DB_URL||'').replace(/\/+$/,'');
 const FBS=process.env.FIREBASE_DB_SECRET||'';
@@ -182,6 +185,21 @@ function uniqueName(s,name){
 function openRound(s){
   s.round=(s.round??-1)+1;
   s.openAt=s.run=Date.now();s.el=0;s.buzzer=null;s.tried=s.players.map(()=>false);s.done=false;s.ev=null;
+  if(s.mode==='stopwatch'){
+    s.swRun=false;s.swStart=0;s.swStop=0;s.swG={};s.swAt=0;s.swAnswer=null;s.swRows=null;s.swWinners=null;
+    s.swDur=SW_MIN+Math.floor(Math.random()*((SW_MAX-SW_MIN)/SW_STEP+1))*SW_STEP;
+  }
+}
+// Stopwatch mode: the host starts it, the server stops it. Closest guess to the hidden elapsed time scores.
+function resolveStopwatch(s){
+  const answer=s.swStop?(s.swStop-s.swStart):0;
+  const rows=s.players.map((p,i)=>{const g=s.swG?s.swG[i]:undefined;return{name:p.name,guess:g===undefined?null:g,diff:g===undefined?null:Math.abs(g-answer)}});
+  let best=Infinity;for(const r of rows)if(r.diff!==null&&r.diff<best)best=r.diff;
+  const winners=best===Infinity?[]:rows.map((r,i)=>i).filter(i=>rows[i].diff===best);
+  for(const i of winners)s.sc[i]=(s.sc[i]||0)+1;
+  s.done=true;s.swAnswer=answer;s.swRows=rows;s.swWinners=winners;
+  s.ev=winners.length?{t:'right',who:winners[0],text:String(answer)}:{t:'none',text:String(answer)};
+  if(winners.some(i=>s.sc[i]>=s.goal))s.over=true;
 }
 function finishRound(s,ev){
   s.done=true;s.buzzer=null;s.ev=ev;
@@ -198,9 +216,20 @@ function view(s,me){
     qid:q?q.id:null,i:s.i,round:s.round??s.i,buzzWindow:s.openAt||0,buzzer:s.buzzer,tried:s.players.map((_,i)=>!!s.tried[i]),done:s.done,over:s.over,exhausted:!!s.exhausted,ev:s.ev,left,oleft:(!s.done&&s.buzzer===null&&s.openAt)?Math.max(0,s.openAt+ANSWER_MS-Date.now()):0,
     ph:(s.cur&&s.cur.photo)||'',jb:s.mode==='jumble'?((s.cur&&s.cur.jb)||''):'',el:s.run?(s.el||0)+Date.now()-s.run:(s.el||0),
     englishRemaining:s.mode==='english'&&s.over?englishAvailable(s).length:null,
+    sw:s.mode==='stopwatch'?{phase:s.done?'done':(s.swRun?'run':(s.swAt?'guess':'idle')),started:!!s.swStart,run:!!s.swRun,
+      mine:(s.swG&&s.swG[me]!==undefined)?s.swG[me]:null,count:s.swG?Object.keys(s.swG).length:0,players:s.players.length,
+      guessLeft:(!s.done&&s.swAt)?Math.max(0,s.swAt+SW_GUESS_MS-Date.now()):0,
+      answer:s.done?s.swAnswer:null,rows:s.done?(s.swRows||null):null,winners:s.done?(s.swWinners||null):null}:undefined,
     clue:s.mode==='english'?((s.cur&&s.cur.en)||''):'',reveal:s.done&&q?{title:q.title,year:q.year}:null};
 }
 function lazy(s){ // Answer deadline, or no eligible player buzzed before the clue timer ran out.
+  if(s.mode==='stopwatch'){
+    if(s.phase!=='play'||s.done)return false;
+    const now=Date.now();
+    if(s.swRun&&now>=s.swStart+s.swDur){s.swRun=false;s.swStop=s.swStart+s.swDur;s.swAt=now;return true}
+    if(!s.swRun&&s.swAt&&now>=s.swAt+SW_GUESS_MS){resolveStopwatch(s);return true}
+    return false;
+  }
   if(s.phase==='play'&&!s.done&&s.buzzer===null&&s.openAt&&Date.now()>=s.openAt+ANSWER_MS){finishRound(s,{t:'none',text:''});return true}
   if(s.phase==='play'&&!s.done&&s.buzzer!==null&&Date.now()>=s.buzzAt+ANSWER_MS){wrong(s,s.buzzer,'(no answer)',true);return true}
   return false;
@@ -236,7 +265,7 @@ module.exports=async(req,res)=>{
       const pid=crypto.randomBytes(18).toString('base64url');
       const goal=Math.min(20,Math.max(1,parseInt(b.goal)||5));
       let yf=parseInt(b.yf),yt=parseInt(b.yt);if(!(yf>=1900&&yf<=2100))yf=1900;if(!(yt>=1900&&yt<=2100))yt=2100;if(yf>yt){const t=yf;yf=yt;yt=t}
-      const mode=['blur','crop','jumble','english'].includes(b.mode)?b.mode:'movie';
+      const mode=['blur','crop','jumble','english','stopwatch'].includes(b.mode)?b.mode:'movie';
       // English-title mode filters its own deck by year, so check that deck's range, not the movie pool's.
       if(mode==='english'){
         const inE=englishPool({yf,yt});
@@ -244,8 +273,8 @@ module.exports=async(req,res)=>{
           const ys=E.map(x=>+x.year).filter(Boolean),lo=Math.min.apply(null,ys),hi=Math.max.apply(null,ys);
           return res.status(400).json({error:'No English-title movies between '+yf+' and '+yt+'. The deck covers '+lo+' to '+hi+' - widen the range.'});
         }
-      }else if(!Q.some(q=>+q.year>=yf&&+q.year<=yt))return res.status(400).json({error:'No movies in that year range'});
-      let n=Q.filter(q=>+q.year>=yf&&+q.year<=yt).length;
+      }else if(mode!=='stopwatch'&&!Q.some(q=>+q.year>=yf&&+q.year<=yt))return res.status(400).json({error:'No movies in that year range'});
+      let n=mode==='stopwatch'?0:Q.filter(q=>+q.year>=yf&&+q.year<=yt).length;
       if(mode==='jumble')n=(await jumbleDeck()).length;
       if(mode==='english')n=englishPool({yf,yt}).length;
       const s={v:1,mode,code:'',phase:'lobby',players:[{id:pid,name:name||'Player 1'}],cap:b.multiplayer===true?MAX_PLAYERS:2,buzzWindows:b.buzzWindows===true,goal,yf,yt,n,sc:[0],deck:[],i:0,buzzer:null,buzzAt:0,tried:[false],done:false,over:false,ev:null};
@@ -272,7 +301,9 @@ module.exports=async(req,res)=>{
       let s=JSON.parse(raw);
       const me=s.players.findIndex(p=>p.id===b.pid);
       if(me<0)return res.status(403).json({error:'Not in this room'});
-      const needs=s.phase==='play'&&!s.done&&((s.buzzer!==null&&Date.now()>=s.buzzAt+ANSWER_MS)||(s.buzzer===null&&s.openAt&&Date.now()>=s.openAt+ANSWER_MS));
+      const needs=s.phase==='play'&&!s.done&&(s.mode==='stopwatch'
+        ?(s.swRun?Date.now()>=s.swStart+s.swDur:!!(s.swAt&&Date.now()>=s.swAt+SW_GUESS_MS))
+        :((s.buzzer!==null&&Date.now()>=s.buzzAt+ANSWER_MS)||(s.buzzer===null&&s.openAt&&Date.now()>=s.openAt+ANSWER_MS)));
       if(needs){
         s=await withLock(code,async save=>{const s2=JSON.parse(await r(['GET',key(code)]));if(s2&&lazy(s2)){s2.v++;await save(s2)}return s2});
         if(!s)return res.status(404).json({error:'Room not found or expired'});
@@ -308,6 +339,9 @@ module.exports=async(req,res)=>{
           s.deck=deck;delete s.englishRecent;
         }
         s.phase='play';s.sc=s.players.map(()=>0);
+        if(s.mode==='stopwatch'){
+          s.deck=[];s.i=0;s.used=[];s.n=0;s.exhausted=s.over=false;openRound(s);
+        }else{
         if(s.mode==='jumble')s.deck=shuffle(await jumbleDeck());
         else if(s.mode!=='english')s.deck=shuffle(Q.filter(q=>+q.year>=(s.yf||1900)&&+q.year<=(s.yt||2100)).map(q=>q.id));
         if(!s.deck.length)return{status:409,error:'No movies in that year range'};
@@ -317,8 +351,23 @@ module.exports=async(req,res)=>{
         else if(s.mode==='english')setEnglish(s);
         if(FACE(s.mode)&&!s.cur)return{status:409,error:'No faces in that year range'};
         s.n=s.deck.length;openRound(s);
+        }
       }else if(s.phase!=='play')return{status:409,error:'Game has not started'};
-      else{
+      else if(s.mode==='stopwatch'){
+        if(lazy(s)){s.v++;await save(s)}
+        if(a==='swstart'){
+          if(me!==0)return{status:403,error:'Only the host starts the stopwatch'};
+          if(!s.done&&!s.swStart&&!s.swRun){s.swStart=Date.now();s.swRun=true}
+        }else if(a==='swguess'){
+          const g=Math.round(Number(b.ms));
+          if(!s.done&&s.swStart&&!s.swRun&&s.swG[me]===undefined&&Number.isFinite(g)){
+            s.swG[me]=Math.max(0,Math.min(120000,g));
+            if(s.players.every((_,i)=>s.swG[i]!==undefined))resolveStopwatch(s);
+          }
+        }else if(a==='next'){
+          if(s.done&&!s.over)openRound(s);
+        }else return{status:400,error:'Unknown action'};
+      }else{
         if(lazy(s)){s.v++;await save(s)}
         if(a==='buzz'){
           if(s.done||s.buzzer!==null||s.tried[me])return{state:view(s,me),pid};
