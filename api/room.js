@@ -11,7 +11,7 @@ const crypto=require('crypto');
 // Push the new room state to both phones through Firebase Realtime Database (they stream it). Best effort: phones still poll slowly as a safety net.
 async function pub(code,s){
   if(!FBU||!FBS)return;
-  const c=new AbortController(),t=setTimeout(()=>c.abort(),3000);
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),1500);
   try{
     await fetch(FBU+'/live/'+code+'.json?auth='+encodeURIComponent(FBS),{method:'PUT',signal:c.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(view(s,-1))});
   }catch(e){}finally{clearTimeout(t)}
@@ -153,11 +153,11 @@ function wrong(s,i,text,timeout){
 }
 async function withLock(code,fn){
   const lk='ttb:lock:'+code,tok=rid(8);
-  for(let n=0;n<25;n++){
+  for(let n=0;n<40;n++){
     if(await r(['SET',lk,tok,'NX','PX',9000])==='OK'){
       try{return await fn()}finally{await r(['DEL',lk])}
     }
-    await new Promise(z=>setTimeout(z,60));
+    await new Promise(z=>setTimeout(z,80));
   }
   throw new Error('busy');
 }
@@ -240,7 +240,8 @@ module.exports=async(req,res)=>{
         lazy(s);
         if(a==='buzz'){
           if(s.done||s.buzzer!==null||s.tried[me])return{state:view(s,me),pid};
-          if(b.i!==undefined&&b.i!==s.i)return{state:view(s,me),pid};
+          // A buzz is never dropped because the phone's copy of the round index is a beat behind:
+          // the phase/buzzer/tried guards above already decide whether this round is open.
           s.el=(s.el||0)+(s.run?Date.now()-s.run:0);s.run=null;s.buzzer=me;s.buzzAt=Date.now();s.ev={t:'buzz',who:me};
         }else if(a==='answer'){
           if(s.buzzer!==me||s.done)return{state:view(s,me),pid};
@@ -251,7 +252,9 @@ module.exports=async(req,res)=>{
             if(s.sc[me]>=s.goal){s.over=true;s.ev={t:'win',who:me,text}}else s.ev={t:'right',who:me,text};
           }else wrong(s,me,text,false);
         }else if(a==='next'){
-          if(!s.done||s.over||b.i!==s.i)return{state:view(s,me),pid};
+          // Same reason: a stale round index must not swallow the tap. `done` makes it idempotent,
+          // so a double tap advances once and the second one just returns the room.
+          if(!s.done||s.over)return{state:view(s,me),pid};
           s.openAt=0;s.i=(s.i+1)%s.deck.length;if(FACE(s.mode))s.cur=await popLead(s);else if(s.mode==='jumble')setJumble(s);else if(s.mode==='english')setEnglish(s);s.el=0;s.run=Date.now();s.buzzer=null;s.tried=[false,false];s.done=false;s.ev=null;
         }else return{status:400,error:'Unknown action'};
       }
