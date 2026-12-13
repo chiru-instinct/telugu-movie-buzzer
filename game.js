@@ -25,7 +25,7 @@ function rememberEnglish(id){
 const NT=new Map();
 const IMGF='https://image.tmdb.org/t/p/h632';
 let MODE='movie',ACT={},ACTN=[];
-const MODES={movie:{ic:'🎬',name:'Guess the Movie',d:'4 actors, name the film'},blur:{ic:'🌫️',name:'Blurred Face',d:'Photo clears slowly, name the star'},jumble:{ic:'🔀',name:'Jumbled Movie',d:'Scrambled letters, name the film'},english:{ic:'🔤',name:'English Title',d:'English meaning, name the Telugu film'},stopwatch:{ic:'⏱️',name:'Stopwatch Guess',d:'Hidden timer stops at random, guess the time'}};
+const MODES={movie:{ic:'🎬',name:'Guess the Movie',d:'4 actors, name the film'},blur:{ic:'🌫️',name:'Blurred Face',d:'Photo clears slowly, name the star'},english:{ic:'🔤',name:'English Title',d:'English meaning, name the Telugu film'},stopwatch:{ic:'⏱️',name:'Stopwatch Guess',d:'Hidden timer stops at random, guess the time'}};
 const isFace=m=>m==='blur'||m==='crop'; // normalized -> display title
 async function init(){
   Q=window.QUESTIONS;
@@ -37,7 +37,7 @@ async function init(){
   const pm=path.match(/^\/r\/([a-z]{4})$/);
   const h=(pm?pm[1]:(location.hash||'')).replace(/[^A-Za-z]/g,'').toUpperCase();
   const sv=JSON.parse(localStorage.getItem('ttb')||'null');
-  const nm_=path.match(/^\/new\/(movie|blur|jumble|english|stopwatch)$/);
+  const nm_=path.match(/^\/new\/(movie|blur|english|stopwatch)$/);
   if(nm_){home('',nm_[1]);return}
   if(path==='/home'||path==='/new'){home('');return}
   if(sv&&(!h||h===sv.code)){ME=sv;start()}else home(h);
@@ -69,7 +69,7 @@ async function api(body,ms){
   finally{if(t)clearTimeout(t)}
 }
 function goHome(){stop();S=null;ME=null;localStorage.removeItem('ttb');history.pushState(null,'','/home');home('')}
-addEventListener('popstate',()=>{const p=location.pathname.replace(/\/+$/,'').toLowerCase(),m=p.match(/^\/new\/(movie|blur|jumble|english|stopwatch)$/);if(m||p==='/home'||p==='/new'){stop();S=null;ME=null;localStorage.removeItem('ttb');home('',m?m[1]:null)}});
+addEventListener('popstate',()=>{const p=location.pathname.replace(/\/+$/,'').toLowerCase(),m=p.match(/^\/new\/(movie|blur|english|stopwatch)$/);if(m||p==='/home'||p==='/new'){stop();S=null;ME=null;localStorage.removeItem('ttb');home('',m?m[1]:null)}});
 function home(prefill,mode){
   stop();S=null;ME=null;localStorage.removeItem('ttb');
   if(mode&&!MODES[mode])mode=null;
