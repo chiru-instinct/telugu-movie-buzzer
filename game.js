@@ -111,6 +111,14 @@ function closeRt(){RTGEN++;RTOK=false;clearTimeout(RTT);if(ES){try{ES.close()}ca
 // Realtime push (Firebase Realtime Database): the server writes every room change, all players stream it.
 // Polling is the safety net and it must never stop, so every path through poll() reschedules it.
 let ES=null,TO=null,POLLGEN=0,RTL=0,RTT=null,RTGEN=0,POLLSEQ=0;
+// Firebase drops any key whose value is null, so a pushed room state arrives without them.
+// Restore them before rendering, whichever path the state came down.
+function normState(st){
+  if(!st)return st;
+  for(const k of['buzzer','ev','qid','reveal'])if(st[k]===undefined)st[k]=null;
+  if(st.sw)for(const k of['mine','answer','rows','winners'])if(st.sw[k]===undefined)st.sw[k]=null;
+  return st;
+}
 function rt(){
   if(!ME||typeof EventSource==='undefined')return;
   const code=ME.code;
@@ -127,6 +135,7 @@ function rt(){
       RTOK=true;
       if(!S||st.v<=LASTV)return;
       for(const k of['buzzer','ev','qid','reveal'])if(st[k]===undefined)st[k]=null;
+      if(st.sw)for(const k of['mine','answer','rows','winners'])if(st.sw[k]===undefined)st.sw[k]=null;
       st.me=S.me;LASTV=st.v;S=st;
       try{render()}catch(x){}
     };
@@ -148,7 +157,7 @@ async function poll(first){
   if(!ME||gen!==POLLGEN||seq!==POLLSEQ)return;
   if(j.error&&(j.status===404||j.status===403)){app.innerHTML='';history.replaceState(null,'','/home');home();const e=$('#err');if(e)e.textContent=j.error;return}
   try{
-    if(j.state&&j.state.v>LASTV){LASTV=j.state.v;S=j.state;render()}
+    if(j.state&&j.state.v>LASTV){LASTV=j.state.v;S=normState(j.state);render()}
     else if(j.state&&j.state.v===LASTV){S.left=j.state.left;S.oleft=j.state.oleft;tick()}
   }catch(e){}
   if(!ME||gen!==POLLGEN||seq!==POLLSEQ)return;
@@ -168,7 +177,7 @@ async function act(action,extra){
   if(j.error&&(j.net||j.status===503)){await new Promise(z=>setTimeout(z,220));if(ME!==player||(S?.round??S?.i)!==round||(action==='buzz'&&S?.buzzWindow!==body.buzzWindow))return;j=await api(body)}
   if(ME!==player)return;
   if(j.state){
-    if(j.state.v>LASTV){LASTV=j.state.v;S=j.state;render()}
+    if(j.state.v>LASTV){LASTV=j.state.v;S=normState(j.state);render()}
     else if(j.state.v===LASTV){S.left=j.state.left;S.oleft=j.state.oleft;tick()}
     else resync();
   }else if(j.error){const e=$('#err');if(e)e.textContent=j.error;resync()}
@@ -209,6 +218,7 @@ const sec1=x=>(x/1000).toFixed(1);
 function swValue(){if(SWR!==S.round){SWR=S.round;SWV=10000}return SWV}
 function renderSW(){
   const w=S.sw||{},ph=w.phase||'idle',me=S.me,rows=w.rows||[],winners=w.winners||[];
+  const myGuess=w.mine===undefined?null:w.mine;
   if(SWR!==S.round){SWR=S.round;SWV=10000;SWA=null}
   if(ph!==SWPH){
     if(ph==='run')sfx('go');
@@ -225,13 +235,13 @@ function renderSW(){
   if(ph==='idle'){
     if(me===0)body='<button class="big go2" id="sws">Start stopwatch</button>';
   }else if(ph==='guess'){
-    body=w.mine===null
+    body=myGuess===null
       ?`<div class="guess"><div class="gval" id="gv">${sec1(swValue())}s</div>
         <div class="grow"><button class="gb" id="g-m1">-1s</button><button class="gb" id="g-m">-0.1</button><button class="gb" id="g-p">+0.1</button><button class="gb" id="g-p1">+1s</button></div>
         <button class="go" id="gok">Lock in ${sec1(swValue())}s</button></div>`
-      :`<p class="msg">Locked at <b>${sec1(w.mine)}s</b>. ${w.count}/${w.players} in.</p>`;
+      :`<p class="msg">Locked at <b>${sec1(myGuess)}s</b>. ${w.count}/${w.players} in.</p>`;
   }else if(ph==='done'){
-    body=`<div class="swres"><div class="swbig">${sec1(w.answer)}s</div><ul class="swlist">${rows.map((r,i)=>`<li class="${winners.indexOf(i)>=0?'win':''}"><span>${esc(r.name)}${i===me?' (you)':''}</span><b>${r.guess===null?'no guess':sec1(r.guess)+'s'}</b><small>${r.diff===null?'':r.diff===0?'exact':(r.guess>w.answer?'+':'-')+sec1(r.diff)+'s'}</small></li>`).join('')}</ul></div>
+    body=`<div class="swres"><div class="swbig">${sec1(w.answer||0)}s</div><ul class="swlist">${rows.map((r,i)=>`<li class="${winners.indexOf(i)>=0?'win':''}"><span>${esc(r.name)}${i===me?' (you)':''}</span><b>${r.guess===null?'no guess':sec1(r.guess)+'s'}</b><small>${r.diff===null?'':r.diff===0?'exact':(r.guess>w.answer?'+':'-')+sec1(r.diff)+'s'}</small></li>`).join('')}</ul></div>
       ${S.over?`<p class="msg">🏆 ${lead} ${S.players.length>1?'win':'wins'} with ${top} ${top===1?'point':'points'}.</p><button class="big" id="rm">Play again</button>`:'<button class="big" id="nx">Next round</button>'}`;
   }
   app.innerHTML=`${scoreHtml()}
